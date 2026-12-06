@@ -18,6 +18,7 @@ public final class FluidBatchEngine: BatchEngine {
     private var vad: VadManager?
     private var diarizerModels: OfflineDiarizerModels?
     private var booster: VocabularyBooster?
+    private var canary: CanaryEngine?
 
     /// Silero hysteresis as the app used before FluidAudio: enter at 0.5,
     /// leave at 0.35 (FluidAudio's exit offset is 0.15).
@@ -103,7 +104,21 @@ public final class FluidBatchEngine: BatchEngine {
         _ = try await loadVad().process([Float](repeating: 0, count: VadManager.chunkSize))
     }
 
+    /// Canary, on the GPU whatever the batch role's compute: its int4
+    /// encoder does not compile for the Neural Engine (see Canary.swift).
+    func loadCanary() throws -> CanaryEngine {
+        if let canary { return canary }
+        let engine = try CanaryEngine.load(directory: layout.canary, compute: .gpu)
+        canary = engine
+        return engine
+    }
+
     // MARK: - Requests
+
+    public func transcribe(_ samples: [Float], languages: LanguagePair) async throws -> Transcription {
+        let text = try await loadCanary().transcribe(samples, languages: languages, vad: try? loadVad())
+        return Transcription(text: text, words: [], confidence: nil)
+    }
 
     public func transcribe(_ samples: [Float]) async throws -> Transcription {
         guard let (result, _) = try await recognize(samples) else {

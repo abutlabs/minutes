@@ -175,3 +175,29 @@ describe('recordingWithoutLiveTextMessage', () => {
     );
   });
 });
+
+describe('meeting languages', () => {
+  test('offers the same language or English for other speech, and anything for English', async () => {
+    const { transcriptLanguageOptions } = await import('./speechModels');
+    expect(transcriptLanguageOptions('nl')).toEqual(['nl', 'en']);
+    expect(transcriptLanguageOptions('en')).toContain('de');
+    expect(transcriptLanguageOptions('en')).toHaveLength(25);
+  });
+
+  test('keeps a still-possible transcript language when the spoken one changes', async () => {
+    const { withSpokenLanguage } = await import('./speechModels');
+    expect(withSpokenLanguage({ spoken: 'en', transcript: 'en' }, 'nl')).toEqual({ spoken: 'nl', transcript: 'en' });
+    expect(withSpokenLanguage({ spoken: 'en', transcript: 'de' }, 'nl')).toEqual({ spoken: 'nl', transcript: 'en' });
+    expect(withSpokenLanguage({ spoken: 'nl', transcript: 'nl' }, 'en')).toEqual({ spoken: 'en', transcript: 'nl' });
+  });
+
+  test('finds the translation model in the status', async () => {
+    const { speechModel } = await import('./speechModels');
+    const translation = {
+      id: 'canary-1b-v2-coreml', kind: 'translation' as const, displayName: 'Canary',
+      sizeBytes: 1, downloaded: false, downloading: false,
+    };
+    const status = { models: [], translation, liveReady: false, batchReady: false, diarizationReady: false };
+    expect(speechModel(status, 'translation')).toBe(translation);
+  });
+});

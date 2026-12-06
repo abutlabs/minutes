@@ -63,6 +63,7 @@ public struct ModelLayout: Sendable {
     public static let vadRepo = "silero-vad-coreml"
     public static let diarizerRepo = "speaker-diarization-coreml"
     public static let ctcRepo = "parakeet-ctc-110m-coreml"
+    public static let canaryRepo = "canary-1b-v2-coreml"
 
     /// Live ASR: the 560 ms variant's folder inside the Nemotron repo.
     public var nemotron: URL {
@@ -103,6 +104,13 @@ public struct ModelLayout: Sendable {
     /// open.
     public var ctc: URL { root.appendingPathComponent(Self.ctcRepo, isDirectory: true) }
     public static let ctcFiles = ["MelSpectrogram.mlmodelc", "AudioEncoder.mlmodelc", "vocab.json", "tokenizer.json"]
+
+    /// Transcription and translation in other languages (optional):
+    /// Canary-1B v2, int4. What `CanaryEngine.load(directory:compute:)` opens.
+    public var canary: URL { root.appendingPathComponent(Self.canaryRepo, isDirectory: true) }
+    public static let canaryFiles = [
+        "Preprocessor.mlmodelc", "EncoderInt4.mlmodelc", "DecoderInt4.mlmodelc", "Projection.mlmodelc", "vocab.json",
+    ]
 
     /// Throws `missing <path>` for the first of `files` absent from `directory`.
     public static func require(_ files: [String], in directory: URL) throws {

@@ -1033,6 +1033,7 @@ mod tests {
         let model = TranscriptionModel {
             provider: "whisper".to_string(),
             model: "large-v3-turbo".to_string(),
+            languages: None,
         };
         let metadata = MeetingMetadata {
             version: "1.0".to_string(),
@@ -1075,6 +1076,7 @@ mod tests {
         saver.set_transcription_model(TranscriptionModel {
             provider: "parakeet".to_string(),
             model: "tdt-1.1b".to_string(),
+            languages: None,
         });
 
         assert_eq!(
@@ -1082,6 +1084,7 @@ mod tests {
             Some(TranscriptionModel {
                 provider: "parakeet".to_string(),
                 model: "tdt-1.1b".to_string(),
+                languages: None,
             })
         );
         let on_disk: serde_json::Value =
@@ -1102,6 +1105,7 @@ mod tests {
         saver.set_transcription_model(TranscriptionModel {
             provider: "whisper".to_string(),
             model: "base".to_string(),
+            languages: None,
         });
         // No metadata yet: nothing to update, but the model is remembered.
         assert!(saver.metadata.is_none());
@@ -1119,6 +1123,7 @@ mod tests {
             Some(TranscriptionModel {
                 provider: "whisper".to_string(),
                 model: "base".to_string(),
+                languages: None,
             })
         );
 

@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 use tempfile::NamedTempFile;
 
 use super::helper::{self, op, Compute, Helper, Role, LOAD_TIMEOUT};
+use crate::audio::transcription_settings::TranscriptLanguages;
 
 /// The helper's batch input rate.
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -207,6 +208,51 @@ fn log_boost(transcript: &Transcript) {
         }
         _ => {}
     }
+}
+
+/// Transcribe up to ~14 s of 16 kHz mono audio spoken in
+/// `languages.spoken`, written in `languages.transcript`. English/English is
+/// [`transcribe_with_vocabulary`] (Parakeet); any other pair is Canary, which
+/// has no word times and no vocabulary boosting.
+pub async fn transcribe_in(
+    samples_16k: Vec<f32>,
+    languages: &TranscriptLanguages,
+    vocabulary: &[String],
+) -> Result<Transcript> {
+    if languages.is_english() {
+        return transcribe_with_vocabulary(samples_16k, vocabulary).await;
+    }
+    if samples_16k.is_empty() {
+        return Ok(Transcript::default());
+    }
+    let seconds = seconds_of(samples_16k.len());
+    let payload = language_payload(languages, &samples_16k);
+    if payload.len() > helper::MAX_PAYLOAD {
+        bail!("{seconds:.0} s of audio is too long for one transcription request");
+    }
+    // Canary's autoregressive decoder is slower per second than Parakeet.
+    let reply = request(
+        op::TRANSCRIBE_LANGUAGE,
+        move || Ok((payload, None)),
+        timeout_for(seconds, 3.0),
+        None,
+    )
+    .await?;
+    serde_json::from_value(reply).context("unreadable speech-helper transcription reply")
+}
+
+/// `transcribe_language`'s payload: a u32 LE length, the JSON
+/// `{"spoken","transcript"}`, then the samples as f32 LE.
+fn language_payload(languages: &TranscriptLanguages, samples: &[f32]) -> Vec<u8> {
+    let json = serde_json::to_vec(
+        &json!({ "spoken": languages.spoken, "transcript": languages.transcript }),
+    )
+    .unwrap_or_default();
+    let mut out = Vec::with_capacity(4 + json.len() + samples.len() * 4);
+    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    out.extend_from_slice(&json);
+    out.extend_from_slice(&helper::audio_payload(samples));
+    out
 }
 
 /// The speech in 16 kHz mono audio (Silero VAD), each segment with its
@@ -586,6 +632,16 @@ mod tests {
             report.skipped.as_deref(),
             Some("the vocabulary model is not downloaded")
         );
+    }
+
+    #[test]
+    fn language_payloads_carry_the_pair_then_the_samples() {
+        let languages = TranscriptLanguages::new("nl", "en").unwrap();
+        let payload = language_payload(&languages, &[0.5]);
+        let length = u32::from_le_bytes(payload[..4].try_into().unwrap()) as usize;
+        let header: Value = serde_json::from_slice(&payload[4..4 + length]).unwrap();
+        assert_eq!(header, json!({ "spoken": "nl", "transcript": "en" }));
+        assert_eq!(&payload[4 + length..], &0.5f32.to_le_bytes());
     }
 
     #[test]

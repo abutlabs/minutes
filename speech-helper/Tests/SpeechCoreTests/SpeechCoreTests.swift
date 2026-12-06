@@ -542,3 +542,53 @@ final class VocabularyTests: XCTestCase {
         XCTAssertTrue(VocabularyBooster.apply([WordReplacement(range: 3..<4, term: "and")], to: words).replaced.isEmpty)
     }
 }
+
+final class CanaryTests: XCTestCase {
+    private let s: Float = 0.9  // speech
+    private let q: Float = 0.05  // quiet
+
+    func testLanguagePairsAreTranscriptionOrTranslationThroughEnglish() throws {
+        XCTAssertEqual(try LanguagePair.parse(spoken: "nl", transcript: "en").description, "nl→en")
+        XCTAssertEqual(try LanguagePair.parse(spoken: "NL", transcript: "nl").description, "nl→nl")
+        XCTAssertEqual(try LanguagePair.parse(spoken: "en", transcript: "de").description, "en→de")
+        XCTAssertThrowsError(try LanguagePair.parse(spoken: "nl", transcript: "de"))
+        XCTAssertThrowsError(try LanguagePair.parse(spoken: "xx", transcript: "en"))
+    }
+
+    func testLanguageRequestsRoundTrip() throws {
+        let payload = LanguageTranscribeRequest.encoded(spoken: "nl", transcript: "en", samples: [0.5, -0.25])
+        let parsed = try LanguageTranscribeRequest.parse(payload)
+        XCTAssertEqual(parsed.languages.description, "nl→en")
+        XCTAssertEqual(parsed.samples, [0.5, -0.25])
+        XCTAssertThrowsError(try LanguageTranscribeRequest.parse(Data([1, 0, 0])))
+    }
+
+    func testAPhraseIsCutAtThePauseThatEndsIt() {
+        // Speech, then a pause of two quiet chunks, then more speech.
+        let probabilities = [s, s, s, q, q, s, s]
+        XCTAssertEqual(PhraseCutter.nextCut(probabilities, finished: false), 4)
+        // No pause yet: wait.
+        XCTAssertNil(PhraseCutter.nextCut([s, s, s, q], finished: false))
+    }
+
+    func testQuietIsDroppedKeepingOneChunkOfLeadIn() {
+        XCTAssertEqual(PhraseCutter.nextCut([q, q, q, q], finished: false), 3)
+        XCTAssertNil(PhraseCutter.nextCut([q], finished: false))
+        XCTAssertEqual(PhraseCutter.nextCut([q, q, q, s, s], finished: false), 2)
+        XCTAssertEqual(PhraseCutter.nextCut([q, q], finished: true), 2)
+    }
+
+    func testFinishingTakesTheRest() {
+        XCTAssertEqual(PhraseCutter.nextCut([q, s, s], finished: true), 3)
+    }
+
+    func testAMonologueIsCutInsideCanarysWindow() {
+        var probabilities = [Float](repeating: s, count: PhraseCutter.maxChunks)
+        XCTAssertNil(PhraseCutter.nextCut(Array(probabilities.dropLast()), finished: false))
+        probabilities[40] = 0.4  // the quietest chunk
+        XCTAssertEqual(PhraseCutter.nextCut(probabilities, finished: false), 41)
+        // Never past the window, even when more audio piled up.
+        let long = [Float](repeating: s, count: PhraseCutter.maxChunks + 10)
+        XCTAssertLessThanOrEqual(PhraseCutter.nextCut(long, finished: true)!, PhraseCutter.maxChunks)
+    }
+}

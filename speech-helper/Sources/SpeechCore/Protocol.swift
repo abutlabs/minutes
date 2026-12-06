@@ -39,6 +39,7 @@ import Foundation
 /// | 9  | vad                        | JSON `{"path":"/abs/16k-mono.wav"}`     |
 /// | 10 | diarize                    | JSON `{"path":"...","max_speakers":0}`  |
 /// | 11 | transcribe_with_vocabulary | u32 n, n bytes of JSON `{"vocabulary":["Priya Shah",...]}`, then f32 samples, 16 kHz mono |
+/// | 12 | transcribe_language        | u32 n, n bytes of JSON `{"spoken":"nl","transcript":"en"}`, then f32 samples, 16 kHz mono |
 /// | 7  | shutdown                   | none, exits                             |
 ///
 /// Replies: `{"id":N,"text":...,"words":[{"text","start","end"}],"confidence":0.93,"ms":120}`,
@@ -56,6 +57,15 @@ import Foundation
 /// what `transcribe` returns. It is a separate op so `transcribe` stays as it
 /// was: an older helper answers op 11 with `unknown op 11`, and the app falls
 /// back to `transcribe`.
+///
+/// `transcribe_language` transcribes speech in `spoken` with Canary-1B v2 and
+/// writes it in `transcript` (the same language, or a translation to or from
+/// English). Its reply is a transcribe reply without words: Canary gives no
+/// word times. It fails when the Canary model is not downloaded.
+///
+/// The live role runs Canary instead of Nemotron when started with
+/// `--engine canary --spoken XX --transcript YY`: the same ops, but text
+/// arrives a phrase at a time, once the speaker pauses.
 public enum Op: UInt8 {
     case open = 1
     case audio = 2
@@ -68,6 +78,7 @@ public enum Op: UInt8 {
     case vad = 9
     case diarize = 10
     case transcribeWithVocabulary = 11
+    case transcribeLanguage = 12
 }
 
 public struct Request {
@@ -282,6 +293,8 @@ public protocol BatchEngine: AnyObject {
     /// boosting: when it cannot run, the plain transcription comes back with
     /// the reason.
     func transcribe(_ samples: [Float], vocabulary: [String]) async throws -> BoostedTranscription
+    /// Canary: `samples` spoken in one language, written in another (or the same).
+    func transcribe(_ samples: [Float], languages: LanguagePair) async throws -> Transcription
     func vadSegments(path: String) async throws -> [Span]
     /// `progress` gets the fraction done, 0...1.
     func diarize(path: String, maxSpeakers: Int?, progress: @escaping @Sendable (Double) -> Void)
@@ -293,6 +306,11 @@ extension BatchEngine {
     public func transcribe(_ samples: [Float], vocabulary: [String]) async throws -> BoostedTranscription {
         BoostedTranscription(
             transcription: try await transcribe(samples), outcome: .skipped("vocabulary boosting is not available"))
+    }
+
+    /// Engines without Canary cannot do other languages.
+    public func transcribe(_ samples: [Float], languages: LanguagePair) async throws -> Transcription {
+        throw HelperError.missing("the Canary model for \(languages)")
     }
 }
 
@@ -362,7 +380,7 @@ public final class Server {
     /// one; `emit` carries lines sent before it (diarize progress).
     public func handle(_ request: Request, emit: @escaping Emit = { _ in }) async -> String? {
         switch request.op {
-        case .transcribe, .vad, .diarize, .transcribeWithVocabulary:
+        case .transcribe, .vad, .diarize, .transcribeWithVocabulary, .transcribeLanguage:
             return await handleBatch(request, emit: emit)
         default:
             return await handleLive(request)
@@ -416,7 +434,7 @@ public final class Server {
                 return await decode()
             case .shutdown:
                 await closeAll()
-            case .transcribe, .vad, .diarize, .transcribeWithVocabulary:
+            case .transcribe, .vad, .diarize, .transcribeWithVocabulary, .transcribeLanguage:
                 break
             }
         } catch {
@@ -486,6 +504,10 @@ public final class Server {
                 var reply = Self.transcriptionReply(id: id, result.transcription, started: started)
                 reply["vocabulary"] = result.outcome.json
                 return Self.json(reply)
+            case .transcribeLanguage:
+                let parsed = try LanguageTranscribeRequest.parse(request.payload)
+                let result = try await batch.transcribe(parsed.samples, languages: parsed.languages)
+                return Self.json(Self.transcriptionReply(id: id, result, started: started))
             case .vad:
                 let file = try FileRequest.parse(request.payload)
                 let spans = try await batch.vadSegments(path: file.path)

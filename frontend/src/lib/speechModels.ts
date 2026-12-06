@@ -7,7 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
  * detection (Silero) and speakers (pyannote). They are fixed; the app only
  * downloads, deletes and reports them.
  */
-export type SpeechModelKind = 'live-asr' | 'final-asr' | 'vad' | 'diarization';
+export type SpeechModelKind = 'live-asr' | 'final-asr' | 'vad' | 'diarization' | 'translation';
 
 /** One model as `speech_models_status` reports it. */
 export interface SpeechModelStatus {
@@ -24,7 +24,11 @@ export interface SpeechModelStatus {
  * the speech models at all (false before macOS 15; the app still records).
  * Missing from older backends, which read as supported. */
 export interface SpeechModelsStatus {
+  /** The models every meeting needs (onboarding downloads them). */
   models: SpeechModelStatus[];
+  /** Canary, for meetings in other languages; downloaded on request. Missing
+   * from older backends. */
+  translation?: SpeechModelStatus;
   liveReady: boolean;
   batchReady: boolean;
   diarizationReady: boolean;
@@ -118,11 +122,76 @@ export const SPEECH_MODEL_PURPOSE: Record<SpeechModelKind, string> = {
   'final-asr': 'Transcribes the whole recording after each meeting',
   vad: 'Finds the speech in a recording before it is transcribed',
   diarization: 'Tells speakers apart after each meeting',
+  translation: 'Transcribes 25 European languages and translates to or from English, live and after meetings',
+};
+
+/** The languages Canary transcribes, by ISO 639-1 code, as Rust's
+ * `CANARY_LANGUAGES`. */
+export const MEETING_LANGUAGES: { code: string; name: string }[] = [
+  { code: 'en', name: 'English' },
+  { code: 'bg', name: 'Bulgarian' },
+  { code: 'hr', name: 'Croatian' },
+  { code: 'cs', name: 'Czech' },
+  { code: 'da', name: 'Danish' },
+  { code: 'nl', name: 'Dutch' },
+  { code: 'et', name: 'Estonian' },
+  { code: 'fi', name: 'Finnish' },
+  { code: 'fr', name: 'French' },
+  { code: 'de', name: 'German' },
+  { code: 'el', name: 'Greek' },
+  { code: 'hu', name: 'Hungarian' },
+  { code: 'it', name: 'Italian' },
+  { code: 'lv', name: 'Latvian' },
+  { code: 'lt', name: 'Lithuanian' },
+  { code: 'mt', name: 'Maltese' },
+  { code: 'pl', name: 'Polish' },
+  { code: 'pt', name: 'Portuguese' },
+  { code: 'ro', name: 'Romanian' },
+  { code: 'ru', name: 'Russian' },
+  { code: 'sk', name: 'Slovak' },
+  { code: 'sl', name: 'Slovenian' },
+  { code: 'es', name: 'Spanish' },
+  { code: 'sv', name: 'Swedish' },
+  { code: 'uk', name: 'Ukrainian' },
+];
+
+export function languageName(code: string): string {
+  return MEETING_LANGUAGES.find((language) => language.code === code)?.name ?? code;
+}
+
+/** What people speak in meetings and the language transcripts are written in. */
+export interface TranscriptLanguages {
+  spoken: string;
+  transcript: string;
+}
+
+/** The transcript languages Canary can write for speech in `spoken`: the
+ * same language, or English; English speech can go to any of them. */
+export function transcriptLanguageOptions(spoken: string): string[] {
+  if (spoken === 'en') return MEETING_LANGUAGES.map((language) => language.code);
+  return [spoken, 'en'];
+}
+
+/** The pair after choosing a spoken language: keep the transcript language if
+ * it is still possible, otherwise English (or the spoken one, for English). */
+export function withSpokenLanguage(current: TranscriptLanguages, spoken: string): TranscriptLanguages {
+  const options = transcriptLanguageOptions(spoken);
+  return { spoken, transcript: options.includes(current.transcript) ? current.transcript : options.includes('en') ? 'en' : spoken };
+}
+
+export function isEnglishOnly(languages: TranscriptLanguages | null): boolean {
+  return !languages || (languages.spoken === 'en' && languages.transcript === 'en');
+}
+
+export const transcriptLanguagesApi = {
+  get: () => invoke<TranscriptLanguages>('get_transcript_languages'),
+  set: (languages: TranscriptLanguages) => invoke<TranscriptLanguages>('set_transcript_languages', { ...languages }),
 };
 
 /** The model of `kind` in a status, if the backend reported it. */
 export function speechModel(status: SpeechModelsStatus | null, kind: SpeechModelKind): SpeechModelStatus | null {
-  return status?.models.find((model) => model.kind === kind) ?? null;
+  const listed = status?.translation ? [...status.models, status.translation] : status?.models;
+  return listed?.find((model) => model.kind === kind) ?? null;
 }
 
 /** Bytes still to download for the models that are not on disk. */

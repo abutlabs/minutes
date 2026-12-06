@@ -9,6 +9,7 @@ import { Label } from './ui/label';
 import { TranscriptModelCard } from './TranscriptModelCard';
 import { TranscriptionUnsupportedNotice } from './TranscriptionUnsupportedNotice';
 import { FinalPassTimingSettings, LiveEngineSettings } from './LiveTranscriptionModelSettings';
+import { MeetingLanguageSettings } from './MeetingLanguageSettings';
 import { BYTES_PER_MIB, formatBytes } from '@/lib/download-display';
 import { cn } from '@/lib/utils';
 import { panel } from '@/lib/theme-classes';
@@ -20,6 +21,8 @@ import {
   speechModelCardStatus,
   speechModelsApi,
   transcriptionOsSupported,
+  isEnglishOnly,
+  type TranscriptLanguages,
   type SpeechModelDownloadProgressEvent,
   type SpeechModelKind,
   type SpeechModelsStatus,
@@ -71,6 +74,7 @@ export function TranscriptSettings() {
   const progressRef = useRef(progress);
   progressRef.current = progress;
   const [cancelling, setCancelling] = useState(false);
+  const [languages, setLanguages] = useState<TranscriptLanguages | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -102,7 +106,8 @@ export function TranscriptSettings() {
     || (status?.models.some((model) => model.downloading) ?? false);
 
   const download = useCallback(async (kinds?: SpeechModelKind[]) => {
-    const requested = (status?.models ?? []).filter(
+    const listed = status ? (status.translation ? [...status.models, status.translation] : status.models) : [];
+    const requested = listed.filter(
       (model) => !model.downloaded && (!kinds || kinds.includes(model.kind)),
     );
     setProgress((previous) => {
@@ -200,7 +205,7 @@ export function TranscriptSettings() {
     <div className="space-y-8 pb-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="mx-1 text-xs text-ink-muted">
-          Transcription runs on this Mac in English. Nothing leaves your computer.
+          Transcription runs on this Mac. Nothing leaves your computer.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           {osSupported && missingBytes > 0 && (
@@ -226,6 +231,23 @@ export function TranscriptSettings() {
 
       {osSupported && (
         <>
+          <Section
+            title="Languages"
+            description="English meetings use the models below. Other languages, and translation, use Canary, live and after the meeting. Changes apply from the next recording."
+          >
+            <MeetingLanguageSettings onChange={setLanguages} />
+            {(!isEnglishOnly(languages) || speechModel(status, 'translation')?.downloaded) && card('translation')}
+            {!isEnglishOnly(languages)
+              && speechModel(status, 'translation')
+              && !speechModel(status, 'translation')?.downloaded
+              && progress.translation?.status !== 'downloading' && (
+                <p className="mx-1 text-xs text-ink-muted">
+                  Download it to transcribe meetings in these languages. Until then, meetings are recorded
+                  without live text.
+                </p>
+              )}
+          </Section>
+
           <Section
             title="Live transcription"
             description="Streams text while you record. After the meeting, the transcript is redone with Parakeet."

@@ -684,6 +684,7 @@ async fn run_import<R: Runtime>(
         &crate::audio::model_provenance::TranscriptionModel {
             provider: FINAL_PROVIDER.to_string(),
             model: FINAL_MODEL.to_string(),
+            languages: Some(crate::audio::transcription_settings::TranscriptLanguages::english()),
         },
     ) {
         warn!("Failed to record transcription model provenance: {}", e);

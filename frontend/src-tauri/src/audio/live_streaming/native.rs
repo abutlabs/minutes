@@ -70,7 +70,13 @@ impl NativeRecognizer {
     /// held by [`Helper`], and the first decode waits for the load
     /// ([`Recognizer::wait_ready`]).
     pub fn spawn(models_dir: &Path, compute: Compute) -> Result<Self> {
-        let helper = Helper::spawn(Role::Live, models_dir, compute)?;
+        Self::spawn_with(models_dir, compute, &[])
+    }
+
+    /// [`NativeRecognizer::spawn`] with more helper arguments (Canary's
+    /// `--engine canary --spoken XX --transcript YY`).
+    pub fn spawn_with(models_dir: &Path, compute: Compute, extra: &[String]) -> Result<Self> {
+        let helper = Helper::spawn_with(Role::Live, models_dir, compute, extra)?;
         // A cancel of the worker using this engine (Stop while the model
         // compiles or a decode hangs) ends any wait on the helper at once;
         // the helper is broken afterwards and killed when dropped.

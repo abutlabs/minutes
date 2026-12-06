@@ -10,6 +10,11 @@
 //!   It is fixed, so there is nothing to choose here, only whether and when
 //!   it runs.
 //!
+//! - The **languages**: what people speak in a meeting and what language the
+//!   transcript is written in. English/English runs the models above. Any
+//!   other pair runs Canary-1B v2 (live and after the meeting), which
+//!   transcribes 25 European languages and translates to or from English.
+//!
 //! Everything that decides something is a pure function here so it can be
 //! unit tested; the async wrappers only gather inputs and apply results.
 
@@ -27,6 +32,78 @@ pub const LIVE_ENGINE_KEY: &str = "liveTranscriptionEngine";
 /// [`AUTO_FINAL_PASS_KEY`], which is still read when this key is absent and
 /// still written alongside it.
 pub const FINAL_PASS_TIMING_KEY: &str = "finalTranscriptTiming";
+/// The language spoken in meetings (ISO 639-1), see [`TranscriptLanguages`].
+pub const SPOKEN_LANGUAGE_KEY: &str = "spokenLanguage";
+/// The language transcripts are written in (ISO 639-1).
+pub const TRANSCRIPT_LANGUAGE_KEY: &str = "transcriptLanguage";
+
+/// The languages Canary-1B v2 transcribes, by ISO 639-1 code.
+pub const CANARY_LANGUAGES: [&str; 25] = [
+    "bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt",
+    "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "uk",
+];
+
+/// What people speak in a meeting and the language its transcript is
+/// written in. English/English is the default and runs Nemotron and
+/// Parakeet; any other pair runs Canary. Canary transcribes (the same
+/// language) or translates to or from English, never between two other
+/// languages. Speech in another language than `spoken` is not transcribed
+/// reliably.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptLanguages {
+    pub spoken: String,
+    pub transcript: String,
+}
+
+impl Default for TranscriptLanguages {
+    fn default() -> Self {
+        Self::english()
+    }
+}
+
+impl TranscriptLanguages {
+    pub fn english() -> Self {
+        Self {
+            spoken: "en".to_string(),
+            transcript: "en".to_string(),
+        }
+    }
+
+    /// English speech, English transcript: the original models.
+    pub fn is_english(&self) -> bool {
+        self.spoken == "en" && self.transcript == "en"
+    }
+
+    /// A pair Canary can do, or why not.
+    pub fn new(spoken: &str, transcript: &str) -> Result<Self, String> {
+        let spoken = spoken.trim().to_ascii_lowercase();
+        let transcript = transcript.trim().to_ascii_lowercase();
+        for code in [&spoken, &transcript] {
+            if !CANARY_LANGUAGES.contains(&code.as_str()) {
+                return Err(format!("Unsupported language: {code}"));
+            }
+        }
+        if spoken != transcript && spoken != "en" && transcript != "en" {
+            return Err(format!(
+                "Transcripts can be translated only to or from English, not from {spoken} to {transcript}"
+            ));
+        }
+        Ok(Self { spoken, transcript })
+    }
+
+    /// The stored pair, or English for anything missing or invalid.
+    pub fn from_stored(spoken: Option<&str>, transcript: Option<&str>) -> Self {
+        match (spoken, transcript) {
+            (Some(spoken), Some(transcript)) => Self::new(spoken, transcript).unwrap_or_default(),
+            _ => Self::english(),
+        }
+    }
+
+    /// "nl→en", for logs.
+    pub fn label(&self) -> String {
+        format!("{}→{}", self.spoken, self.transcript)
+    }
+}
 
 /// `store.json` keys of settings that no longer exist: the live model choice
 /// (Nemotron or the final engine on VAD chunks) and the flag of the one-time
@@ -225,6 +302,39 @@ pub fn load_settings<R: Runtime>(app: &AppHandle<R>) -> LiveTranscriptionSetting
     }
 }
 
+/// The meeting languages, from the store.
+pub fn load_languages<R: Runtime>(app: &AppHandle<R>) -> TranscriptLanguages {
+    match app.store(STORE_FILE) {
+        Ok(store) => TranscriptLanguages::from_stored(
+            store
+                .get(SPOKEN_LANGUAGE_KEY)
+                .as_ref()
+                .and_then(|v| v.as_str()),
+            store
+                .get(TRANSCRIPT_LANGUAGE_KEY)
+                .as_ref()
+                .and_then(|v| v.as_str()),
+        ),
+        Err(error) => {
+            warn!("Transcription settings store unavailable, using English: {error}");
+            TranscriptLanguages::english()
+        }
+    }
+}
+
+pub fn save_languages<R: Runtime>(
+    app: &AppHandle<R>,
+    languages: &TranscriptLanguages,
+) -> Result<(), String> {
+    let store = app.store(STORE_FILE).map_err(|e| e.to_string())?;
+    store.set(SPOKEN_LANGUAGE_KEY, serde_json::json!(languages.spoken));
+    store.set(
+        TRANSCRIPT_LANGUAGE_KEY,
+        serde_json::json!(languages.transcript),
+    );
+    store.save().map_err(|e| e.to_string())
+}
+
 /// When the final pass runs, from the store.
 pub fn load_final_pass_timing<R: Runtime>(app: &AppHandle<R>) -> FinalPassTiming {
     match app.store(STORE_FILE) {
@@ -349,6 +459,35 @@ mod tests {
         for kept in [None, Some("auto"), Some("gpu"), Some("neural-engine")] {
             assert_eq!(migrated_live_engine(kept), None, "{kept:?}");
         }
+    }
+
+    #[test]
+    fn languages_are_a_transcription_or_a_translation_through_english() {
+        assert!(TranscriptLanguages::new("nl", "en").is_ok());
+        assert!(TranscriptLanguages::new("nl", "nl").is_ok());
+        assert!(TranscriptLanguages::new("en", "de").is_ok());
+        assert_eq!(
+            TranscriptLanguages::new(" NL ", "En").unwrap(),
+            TranscriptLanguages {
+                spoken: "nl".into(),
+                transcript: "en".into()
+            }
+        );
+        assert!(TranscriptLanguages::new("nl", "de").is_err());
+        assert!(TranscriptLanguages::new("ja", "en").is_err());
+        assert!(TranscriptLanguages::english().is_english());
+        assert!(!TranscriptLanguages::new("nl", "en").unwrap().is_english());
+    }
+
+    #[test]
+    fn missing_or_invalid_stored_languages_mean_english() {
+        assert!(TranscriptLanguages::from_stored(None, None).is_english());
+        assert!(TranscriptLanguages::from_stored(Some("nl"), None).is_english());
+        assert!(TranscriptLanguages::from_stored(Some("nl"), Some("de")).is_english());
+        assert_eq!(
+            TranscriptLanguages::from_stored(Some("nl"), Some("en")).label(),
+            "nl→en"
+        );
     }
 
     use Availability::{Coming, Ready, Unavailable};

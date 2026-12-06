@@ -21,8 +21,11 @@ use crate::audio::AudioChunk;
 
 /// Provenance provider of live transcripts.
 const STREAMING_PROVIDER: &str = "nemotron-streaming";
+/// Provenance provider of live transcripts in other languages.
+const CANARY_PROVIDER: &str = "canary-live";
 
 const NOT_DOWNLOADED_NOTICE: &str = "The live model is not downloaded yet, so this meeting is recorded without live text. It is transcribed afterwards.";
+const TRANSLATION_NOT_DOWNLOADED_NOTICE: &str = "The translation model is not downloaded, so this meeting is recorded without live text. Download it in Settings → Transcription → Languages, then retranscribe the meeting.";
 
 /// How live transcription runs for one recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,12 +38,17 @@ enum LivePlan {
 
 impl LivePlan {
     /// The plan before anything is loaded.
-    fn initial(live_ready: bool) -> Self {
+    fn initial(live_ready: bool, english: bool) -> Self {
         if live_ready {
             Self::Streaming
         } else {
             Self::Unavailable {
-                notice: NOT_DOWNLOADED_NOTICE.to_string(),
+                notice: if english {
+                    NOT_DOWNLOADED_NOTICE
+                } else {
+                    TRANSLATION_NOT_DOWNLOADED_NOTICE
+                }
+                .to_string(),
             }
         }
     }
@@ -122,7 +130,11 @@ async fn load_plan<R: Runtime>(
 /// Decide (and, when live text is on, load) the live path for a recording
 /// about to start. Sets the pipeline's streaming mode to match. Never fails.
 pub async fn prepare_for_recording<R: Runtime>(app: &AppHandle<R>) {
-    let plan = LivePlan::initial(crate::audio::speech::models::live_ready(app));
+    let languages = crate::audio::transcription_settings::load_languages(app);
+    let plan = LivePlan::initial(
+        crate::audio::speech::models::live_ready(app),
+        languages.is_english(),
+    );
 
     let live_enabled = LIVE_TRANSCRIPTION_ENABLED.load(Ordering::SeqCst);
     let (plan, engine) = if live_enabled {
@@ -132,12 +144,14 @@ pub async fn prepare_for_recording<R: Runtime>(app: &AppHandle<R>) {
     };
 
     info!(
-        "Live transcription plan: {} (live text {})",
+        "Live transcription plan: {} (live text {}, {})",
         match &plan {
-            LivePlan::Streaming => "Nemotron streaming",
+            LivePlan::Streaming if languages.is_english() => "Nemotron streaming",
+            LivePlan::Streaming => "Canary",
             LivePlan::Unavailable { .. } => "unavailable",
         },
-        if live_enabled { "on" } else { "deferred" }
+        if live_enabled { "on" } else { "deferred" },
+        languages.label()
     );
     // With live text deferred, a streaming plan still sets the mode, so live
     // text turned on mid-meeting can load the engine then.
@@ -150,10 +164,19 @@ pub async fn prepare_for_recording<R: Runtime>(app: &AppHandle<R>) {
     store_session(SessionPlan { plan, engine });
 }
 
-fn provenance(model_id: &str) -> TranscriptionModel {
+fn provenance(
+    model_id: &str,
+    languages: &crate::audio::transcription_settings::TranscriptLanguages,
+) -> TranscriptionModel {
     TranscriptionModel {
-        provider: STREAMING_PROVIDER.to_string(),
+        provider: if languages.is_english() {
+            STREAMING_PROVIDER
+        } else {
+            CANARY_PROVIDER
+        }
+        .to_string(),
         model: model_id.to_string(),
+        languages: Some(languages.clone()),
     }
 }
 
@@ -197,7 +220,7 @@ pub async fn start_worker<R: Runtime>(
 
     let outcome = match engine {
         Some(engine) => {
-            let model = provenance(engine.model_id());
+            let model = provenance(engine.model_id(), &engine.languages);
             Ok((
                 live_streaming::start_streaming_transcription_task(app.clone(), receiver, engine),
                 Some(model),
@@ -273,13 +296,13 @@ mod tests {
 
     #[test]
     fn a_downloaded_live_model_streams() {
-        assert_eq!(LivePlan::initial(true), LivePlan::Streaming);
-        assert_eq!(LivePlan::initial(true).notice(), None);
+        assert_eq!(LivePlan::initial(true, true), LivePlan::Streaming);
+        assert_eq!(LivePlan::initial(true, true).notice(), None);
     }
 
     #[test]
     fn without_the_live_model_the_meeting_is_recorded_without_live_text() {
-        let plan = LivePlan::initial(false);
+        let plan = LivePlan::initial(false, true);
         assert!(matches!(plan, LivePlan::Unavailable { .. }));
         let notice = plan.notice().expect("the user is told why");
         assert!(notice.contains("not downloaded"), "{notice}");
@@ -296,8 +319,22 @@ mod tests {
 
     #[test]
     fn live_transcripts_are_attributed_to_nemotron_streaming() {
-        let model = provenance("nemotron-speech-streaming-en-0.6b-coreml");
+        use crate::audio::transcription_settings::TranscriptLanguages;
+        let model = provenance(
+            "nemotron-speech-streaming-en-0.6b-coreml",
+            &TranscriptLanguages::english(),
+        );
         assert_eq!(model.provider, "nemotron-streaming");
         assert_eq!(model.model, "nemotron-speech-streaming-en-0.6b-coreml");
+        assert_eq!(model.languages, Some(TranscriptLanguages::english()));
+    }
+
+    #[test]
+    fn live_transcripts_in_other_languages_are_attributed_to_canary_with_their_languages() {
+        use crate::audio::transcription_settings::TranscriptLanguages;
+        let languages = TranscriptLanguages::new("nl", "en").unwrap();
+        let model = provenance("canary-1b-v2-coreml", &languages);
+        assert_eq!(model.provider, "canary-live");
+        assert_eq!(model.languages, Some(languages));
     }
 }

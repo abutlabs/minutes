@@ -7,6 +7,12 @@
 //! engine, and meetings are recorded without live text (the final pass
 //! transcribes them).
 //!
+//! Meetings in other languages (Settings → Transcription → Languages, any pair
+//! but English/English) run Canary-1B v2 in the same live role instead, on
+//! the GPU whatever the engine setting: its int4 encoder does not compile for
+//! the Neural Engine. Canary decodes a phrase at a time, once the speaker
+//! pauses.
+//!
 //! Loading takes a few seconds and ~1 GB, so the engine is created once per
 //! recording (or reused if still loaded) and unloaded when the recording
 //! stops, which frees the memory before the final pass loads its engine.
@@ -22,7 +28,9 @@ use super::native::NativeRecognizer;
 use super::recognizer::Recognizer;
 use crate::audio::speech::helper::{self, Compute, Role};
 use crate::audio::speech::models::{self, ModelKind};
-use crate::audio::transcription_settings::{load_settings, LiveEngineChoice};
+use crate::audio::transcription_settings::{
+    load_languages, load_settings, LiveEngineChoice, TranscriptLanguages,
+};
 
 /// What Auto runs: the Neural Engine. Measured on an M5 with two real
 /// meeting clips (two streams): the same words as the GPU, ~5% CPU against
@@ -35,6 +43,10 @@ pub const AUTO_COMPUTE: Compute = Compute::NeuralEngine;
 /// Provenance id of the live model: its directory in the FluidAudio models
 /// store (`audio/speech/models.rs`).
 pub const MODEL_ID: &str = "nemotron-speech-streaming-en-0.6b-coreml";
+/// Provenance id of the live model for other languages.
+pub const CANARY_MODEL_ID: &str = "canary-1b-v2-coreml";
+/// Where Canary runs (see the module docs).
+pub const CANARY_COMPUTE: Compute = Compute::Gpu;
 
 /// Where the live model runs for `choice`.
 pub fn compute_for(choice: LiveEngineChoice) -> Compute {
@@ -48,12 +60,27 @@ pub fn compute_for(choice: LiveEngineChoice) -> Compute {
 pub struct StreamingEngine {
     pub recognizer: Box<dyn Recognizer>,
     pub compute: Compute,
+    /// English/English runs Nemotron; anything else Canary.
+    pub languages: TranscriptLanguages,
 }
 
 impl StreamingEngine {
     /// Provenance id of the model this engine runs.
     pub fn model_id(&self) -> &'static str {
-        MODEL_ID
+        if self.languages.is_english() {
+            MODEL_ID
+        } else {
+            CANARY_MODEL_ID
+        }
+    }
+
+    /// Name of the model for logs.
+    pub fn model_name(&self) -> &'static str {
+        if self.languages.is_english() {
+            "Nemotron streaming"
+        } else {
+            "Canary"
+        }
     }
 
     pub fn device(&self) -> &'static str {
@@ -73,6 +100,34 @@ pub fn create_native(models_dir: &Path, compute: Compute) -> Result<StreamingEng
     Ok(StreamingEngine {
         recognizer: Box::new(NativeRecognizer::spawn(models_dir, compute)?),
         compute,
+        languages: TranscriptLanguages::english(),
+    })
+}
+
+/// Canary in the helper's live role, for `languages` (not English/English).
+pub fn create_canary(
+    models_dir: &Path,
+    languages: &TranscriptLanguages,
+) -> Result<StreamingEngine> {
+    if helper::resolve_helper().is_none() {
+        return Err(anyhow!("speech-helper is missing"));
+    }
+    let args = [
+        "--engine".to_string(),
+        "canary".to_string(),
+        "--spoken".to_string(),
+        languages.spoken.clone(),
+        "--transcript".to_string(),
+        languages.transcript.clone(),
+    ];
+    Ok(StreamingEngine {
+        recognizer: Box::new(NativeRecognizer::spawn_with(
+            models_dir,
+            CANARY_COMPUTE,
+            &args,
+        )?),
+        compute: CANARY_COMPUTE,
+        languages: languages.clone(),
     })
 }
 
@@ -87,20 +142,39 @@ pub fn create(models_dir: &Path) -> Result<StreamingEngine> {
 /// first decode waits for it): call it from `spawn_blocking` or before
 /// capture starts.
 pub fn get_or_load<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<StreamingEngine>> {
-    let compute = compute_for(load_settings(app).live_engine);
+    let languages = load_languages(app);
+    let compute = if languages.is_english() {
+        compute_for(load_settings(app).live_engine)
+    } else {
+        CANARY_COMPUTE
+    };
     let mut guard = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(engine) = guard.as_ref() {
-        if engine.compute.arg() == compute.arg() {
+        if engine.compute.arg() == compute.arg() && engine.languages == languages {
             return Ok(engine.clone());
         }
     }
     *guard = None;
-    if !models::is_downloaded(app, ModelKind::LiveAsr) {
-        return Err(anyhow!("The Nemotron live model is not downloaded"));
-    }
     let dir = models::dir(app)?;
-    let engine = Arc::new(create_native(&dir, compute)?);
-    info!("Nemotron streaming model starting on {}", engine.device());
+    let engine = if languages.is_english() {
+        if !models::is_downloaded(app, ModelKind::LiveAsr) {
+            return Err(anyhow!("The Nemotron live model is not downloaded"));
+        }
+        Arc::new(create_native(&dir, compute)?)
+    } else {
+        if !models::translation_downloaded(app) {
+            return Err(anyhow!(
+                "The translation model (Canary) is not downloaded. Download it in Settings → Transcription"
+            ));
+        }
+        Arc::new(create_canary(&dir, &languages)?)
+    };
+    info!(
+        "{} model starting on {} ({})",
+        engine.model_name(),
+        engine.device(),
+        languages.label()
+    );
     *guard = Some(engine.clone());
     Ok(engine)
 }
@@ -138,6 +212,10 @@ pub fn drop_in_background<T: Send + 'static>(value: T) {
 /// between launches (~10–20 s on every load), so at app start (`startup`)
 /// there is nothing to gain for it and it is skipped.
 pub fn spawn_prepare<R: Runtime>(app: AppHandle<R>, startup: bool) {
+    // Canary runs on the GPU, whose compile is not cached: nothing to prepare.
+    if !load_languages(&app).is_english() {
+        return;
+    }
     let compute = match load_settings(&app).live_engine {
         LiveEngineChoice::Gpu if startup => return,
         choice => compute_for(choice),

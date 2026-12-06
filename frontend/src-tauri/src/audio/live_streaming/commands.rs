@@ -65,3 +65,29 @@ async fn apply_engine_change<R: Runtime>(app: &AppHandle<R>) {
         engine::spawn_prepare(app.clone(), false);
     }
 }
+
+/// The meeting languages (Settings → Transcription → Languages).
+#[tauri::command]
+pub async fn get_transcript_languages<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<settings::TranscriptLanguages, String> {
+    Ok(settings::load_languages(&app))
+}
+
+/// Set the meeting languages. Takes effect at the next recording: a
+/// recording in progress keeps its engine.
+#[tauri::command]
+pub async fn set_transcript_languages<R: Runtime>(
+    app: AppHandle<R>,
+    spoken: String,
+    transcript: String,
+) -> Result<settings::TranscriptLanguages, String> {
+    let languages = settings::TranscriptLanguages::new(&spoken, &transcript)?;
+    let previous = settings::load_languages(&app);
+    settings::save_languages(&app, &languages)?;
+    info!("Meeting languages set to {}", languages.label());
+    if previous != languages && !crate::audio::recording_commands::is_recording().await {
+        engine::unload();
+    }
+    Ok(languages)
+}

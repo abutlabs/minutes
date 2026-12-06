@@ -951,6 +951,8 @@ pub fn run() {
             audio::final_pass::set_final_pass_timing,
             audio::live_streaming::commands::get_live_transcription_settings,
             audio::live_streaming::commands::set_live_transcription_settings,
+            audio::live_streaming::commands::get_transcript_languages,
+            audio::live_streaming::commands::set_transcript_languages,
             audio::speech::commands::speech_models_status,
             audio::speech::commands::speech_models_download,
             audio::speech::commands::speech_models_cancel_download,

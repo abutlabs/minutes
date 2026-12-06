@@ -3,6 +3,9 @@
 //   speech-helper live --models DIR [--compute gpu|ane|cpu|all]
 //       Nemotron streaming (live text). Loads and warms the models, prints
 //       the ready line, then serves the live protocol.
+//   speech-helper live --engine canary --spoken XX --transcript YY --models DIR [--compute ...]
+//       Canary-1B v2 instead (other languages, and translation to or from
+//       English), with Silero VAD cutting the stream into phrases.
 //   speech-helper batch --models DIR [--compute ...]
 //       Parakeet TDT v2, Silero VAD and the offline diarizer. Prints the
 //       ready line at once; each model loads on its first request.
@@ -13,6 +16,7 @@
 // DIR is the app's FluidAudio models directory (see SpeechCore/Models.swift);
 // the helper never downloads. The protocol is in SpeechCore/Protocol.swift.
 
+import CoreML
 import Darwin
 import FluidAudio
 import Foundation
@@ -62,7 +66,7 @@ enum Role: String {
 
 var arguments = CommandLine.arguments.dropFirst()
 guard let command = arguments.popFirst(), ["live", "batch", "prepare"].contains(command) else {
-    fail("usage: speech-helper live|batch|prepare --models DIR [--compute gpu|ane|cpu|all] [--role live|batch]")
+    fail("usage: speech-helper live|batch|prepare --models DIR [--compute gpu|ane|cpu|all] [--role live|batch] [--engine nemotron|canary --spoken XX --transcript YY]")
 }
 var options = [String: String]()
 while let arg = arguments.popFirst() {
@@ -93,6 +97,34 @@ let server: Server
 var loadMs = 0.0
 var warmMs = 0.0
 switch role {
+case .live where options["engine"] == "canary":
+    // Canary runs on the GPU unless told otherwise (see Canary.swift).
+    let canaryCompute = options["compute"].flatMap(ComputeChoice.init(rawValue:)) ?? .gpu
+    let languages: LanguagePair
+    do {
+        languages = try LanguagePair.parse(spoken: options["spoken"] ?? "", transcript: options["transcript"] ?? "")
+    } catch {
+        fail("\(error)")
+    }
+    let loadStarted = Date()
+    let engine: CanaryEngine
+    let vad: VadManager
+    do {
+        engine = try CanaryEngine.load(directory: layout.canary, compute: canaryCompute)
+        try ModelLayout.require(ModelLayout.vadFiles, in: layout.vad)
+        let vadModel = try MLModel(
+            contentsOf: layout.vad.appendingPathComponent(ModelLayout.vadFiles[0]),
+            configuration: ComputeChoice.cpu.configuration())
+        vad = VadManager(config: VadConfig(defaultThreshold: PhraseCutter.speech, computeUnits: .cpuOnly), vadModel: vadModel)
+    } catch {
+        fail("could not load the Core ML models: \(error)")
+    }
+    loadMs = (Date().timeIntervalSince(loadStarted) * 1000).rounded()
+    let warmStarted = Date()
+    do { try await engine.warmUp(languages) } catch { fail("warm-up failed: \(error)") }
+    warmMs = (Date().timeIntervalSince(warmStarted) * 1000).rounded()
+    logLine("Canary live: \(languages)")
+    server = Server { rate in try CanarySession(engine: engine, languages: languages, vad: vad, inputRate: rate) }
 case .live:
     let pool: NemotronPool
     do {

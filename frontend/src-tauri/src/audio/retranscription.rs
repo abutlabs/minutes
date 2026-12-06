@@ -1,6 +1,8 @@
 // Retranscription module - re-processes a meeting's stored audio with the
 // batch speech-helper (Silero VAD + Parakeet TDT v2, with the meeting's names
-// and terms boosted when the vocabulary model is downloaded), then diarizes it
+// and terms boosted when the vocabulary model is downloaded), then diarizes it.
+// A meeting in other languages (see `transcription_settings::TranscriptLanguages`)
+// is transcribed or translated with Canary-1B v2 instead.
 
 use super::common::{
     create_transcript_segments, split_segment_at_silence, write_transcripts_json, FINAL_MODEL,
@@ -9,6 +11,7 @@ use super::common::{
 use super::constants::AUDIO_EXTENSIONS;
 use crate::audio::decoder::decode_audio_file;
 use crate::audio::speech::batch::{self as speech_batch, SpeechSegment};
+use crate::audio::transcription_settings::{load_languages, TranscriptLanguages};
 use crate::state::AppState;
 use anyhow::{anyhow, Result};
 use log::{debug, info, warn};
@@ -70,6 +73,29 @@ pub struct RetranscriptionResult {
 pub struct RetranscriptionError {
     pub meeting_id: String,
     pub error: String,
+}
+
+/// Provenance of transcripts made with Canary after a meeting.
+const CANARY_PROVIDER: &str = "canary";
+const CANARY_MODEL: &str = "canary-1b-v2-coreml";
+
+/// The languages to redo a meeting in: those recorded with its transcript,
+/// or (meetings from before languages were recorded) the current setting.
+pub fn meeting_languages<R: Runtime>(app: &AppHandle<R>, folder: &Path) -> TranscriptLanguages {
+    super::model_provenance::read_transcription_model(folder)
+        .and_then(|model| model.languages)
+        .unwrap_or_else(|| load_languages(app))
+}
+
+/// The longest segment sent in one request. Canary's window is 15 s and
+/// translated text cannot be merged across overlapping windows; the split
+/// looks up to 3 s past this for a quiet spot, hence 12 s.
+fn max_segment_samples(languages: &TranscriptLanguages) -> usize {
+    if languages.is_english() {
+        25 * 16000
+    } else {
+        12 * 16000
+    }
 }
 
 /// Check if retranscription is currently in progress
@@ -192,12 +218,23 @@ async fn run_retranscription<R: Runtime>(
     let folder_path = PathBuf::from(&meeting_folder_path);
     let audio_path = find_audio_file(&folder_path)?;
 
+    let languages = meeting_languages(&app, &folder_path);
     info!(
-        "Starting retranscription for meeting {} (requested language {:?}, model {:?}, provider {:?} are ignored: English, Parakeet)",
-        meeting_id, language, model, provider
+        "Starting retranscription for meeting {} in {} (requested language {:?}, model {:?}, provider {:?} are ignored)",
+        meeting_id,
+        languages.label(),
+        language,
+        model,
+        provider
     );
 
     super::common::ensure_batch_ready(&app)?;
+    if !languages.is_english() && !crate::audio::speech::models::translation_downloaded(&app) {
+        return Err(anyhow!(
+            "This meeting is in {} and needs the translation model. Download it in Settings → Transcription → Languages, then retranscribe the meeting.",
+            languages.label()
+        ));
+    }
 
     // Emit progress: decoding
     emit_progress(&app, &meeting_id, "decoding", 5, "Decoding audio file...");
@@ -328,18 +365,18 @@ async fn run_retranscription<R: Runtime>(
     // Split very long segments at silence boundaries for better transcription quality.
     // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
     // for the lowest-energy window near the target split point and cut there.
-    const MAX_SEGMENT_SAMPLES: usize = 25 * 16000; // 25 seconds at 16kHz
+    let max_segment = max_segment_samples(&languages);
 
     let mut processable_segments: Vec<SpeechSegment> = Vec::new();
     for segment in speech_segments {
-        if segment.samples.len() > MAX_SEGMENT_SAMPLES {
+        if segment.samples.len() > max_segment {
             debug!(
                 "Splitting large segment ({:.0}ms, {} samples) at silence boundaries",
                 segment.end_timestamp_ms - segment.start_timestamp_ms,
                 segment.samples.len()
             );
 
-            let sub_segments = split_segment_at_silence(&segment, MAX_SEGMENT_SAMPLES);
+            let sub_segments = split_segment_at_silence(&segment, max_segment);
             debug!("Split into {} sub-segments", sub_segments.len());
             processable_segments.extend(sub_segments);
         } else {
@@ -355,7 +392,12 @@ async fn run_retranscription<R: Runtime>(
 
     // The meeting's names and terms, boosted in each segment when the
     // optional vocabulary model is on disk (best effort; see final_pass).
-    let vocabulary = super::final_pass::boost_vocabulary(&app, &meeting_id).await;
+    // English only: Canary has no vocabulary boosting.
+    let vocabulary = if languages.is_english() {
+        super::final_pass::boost_vocabulary(&app, &meeting_id).await
+    } else {
+        Vec::new()
+    };
 
     // Process each speech segment with progress updates
     let mut all_transcripts: Vec<(String, f64, f64)> = Vec::new(); // (text, start_ms, end_ms)
@@ -402,7 +444,7 @@ async fn run_retranscription<R: Runtime>(
 
         // Transcribe this segment
         let (start_ms, end_ms) = (segment.start_timestamp_ms, segment.end_timestamp_ms);
-        let transcript = speech_batch::transcribe_with_vocabulary(segment.samples, &vocabulary)
+        let transcript = speech_batch::transcribe_in(segment.samples, &languages, &vocabulary)
             .await
             .map_err(|e| anyhow!("Transcription failed on segment {}: {}", i, e))?;
         let (text, conf) = (transcript.text, transcript.confidence);
@@ -554,9 +596,15 @@ async fn run_retranscription<R: Runtime>(
     // Record which model produced this transcript, for the model provenance
     // note. Must run after write_retranscription_metadata() above so that
     // rewrite doesn't clobber the key.
+    let (provider, model) = if languages.is_english() {
+        (FINAL_PROVIDER, FINAL_MODEL)
+    } else {
+        (CANARY_PROVIDER, CANARY_MODEL)
+    };
     let transcription_model = super::model_provenance::TranscriptionModel {
-        provider: FINAL_PROVIDER.to_string(),
-        model: FINAL_MODEL.to_string(),
+        provider: provider.to_string(),
+        model: model.to_string(),
+        languages: Some(languages.clone()),
     };
     if let Err(e) =
         super::model_provenance::record_transcription_model(&folder_path, &transcription_model)
@@ -594,8 +642,7 @@ async fn run_retranscription<R: Runtime>(
         meeting_id,
         segments_count: segments.len(),
         duration_seconds,
-        // Parakeet TDT v2 transcribes English only, whatever was requested.
-        language: Some("en".to_string()),
+        language: Some(languages.transcript.clone()),
         warning,
     })
 }

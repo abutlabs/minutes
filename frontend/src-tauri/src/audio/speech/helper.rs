@@ -40,6 +40,9 @@ pub mod op {
     /// `transcribe` with vocabulary boosting; an older helper answers it
     /// with `unknown op 11`.
     pub const TRANSCRIBE_WITH_VOCABULARY: u8 = 11;
+    /// Transcribe or translate with Canary: a u32 LE length, JSON
+    /// `{"spoken","transcript"}`, then f32 samples.
+    pub const TRANSCRIBE_LANGUAGE: u8 = 12;
 }
 
 /// The largest payload the helper accepts in one frame.
@@ -325,6 +328,17 @@ impl Helper {
     /// Frames sent meanwhile are held here; [`Helper::wait_ready`] and the
     /// first exchange wait for the load.
     pub fn spawn(role: Role, models_dir: &Path, compute: Compute) -> Result<Helper> {
+        Self::spawn_with(role, models_dir, compute, &[])
+    }
+
+    /// [`Helper::spawn`] with more arguments, e.g. the live role's
+    /// `--engine canary --spoken nl --transcript en`.
+    pub fn spawn_with(
+        role: Role,
+        models_dir: &Path,
+        compute: Compute,
+        extra: &[String],
+    ) -> Result<Helper> {
         let binary = helper_binary()?;
         let mut child = Command::new(&binary)
             .arg(role.arg())
@@ -332,6 +346,7 @@ impl Helper {
             .arg(models_dir)
             .arg("--compute")
             .arg(compute.arg())
+            .args(extra)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

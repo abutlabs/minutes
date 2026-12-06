@@ -246,7 +246,8 @@ export function useDownloadProgressToast() {
     speechModelsApi
       .status()
       .then((status) => {
-        speechNamesRef.current = Object.fromEntries(status.models.map((model) => [model.id, model.displayName]));
+        const listed = status.translation ? [...status.models, status.translation] : status.models;
+        speechNamesRef.current = Object.fromEntries(listed.map((model) => [model.id, model.displayName]));
       })
       .catch((error) => console.warn('Failed to read the speech model names:', error));
   }, []);

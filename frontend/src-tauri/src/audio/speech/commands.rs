@@ -27,27 +27,29 @@ pub struct SpeechModelsStatus {
     /// False below macOS 15: transcription is unavailable and every `*Ready`
     /// is false, downloaded models or not.
     pub os_supported: bool,
+    /// The models every meeting needs (onboarding downloads them).
     pub models: Vec<ModelStatus>,
+    /// The optional model for meetings in other languages, downloaded on
+    /// request.
+    pub translation: ModelStatus,
     pub live_ready: bool,
     pub batch_ready: bool,
     pub diarization_ready: bool,
 }
 
 pub fn status<R: Runtime>(app: &AppHandle<R>) -> SpeechModelsStatus {
-    let models = models::BUNDLES
-        .iter()
-        .map(|bundle| ModelStatus {
-            id: bundle.id,
-            kind: bundle.kind,
-            display_name: bundle.display_name,
-            size_bytes: bundle.approx_bytes,
-            downloaded: models::is_downloaded(app, bundle.kind),
-            downloading: models::is_downloading_kind(bundle.kind),
-        })
-        .collect();
+    let model_status = |bundle: &models::Bundle| ModelStatus {
+        id: bundle.id,
+        kind: bundle.kind,
+        display_name: bundle.display_name,
+        size_bytes: bundle.approx_bytes,
+        downloaded: models::is_downloaded(app, bundle.kind),
+        downloading: models::is_downloading_kind(bundle.kind),
+    };
     SpeechModelsStatus {
         os_supported: super::helper::os_supported(),
-        models,
+        models: models::BUNDLES.iter().map(model_status).collect(),
+        translation: model_status(models::bundle(ModelKind::Translation)),
         live_ready: models::live_ready(app),
         batch_ready: models::batch_ready(app),
         diarization_ready: models::diarization_ready(app),
@@ -111,6 +113,25 @@ pub async fn speech_models_delete<R: Runtime>(
                 crate::audio::live_streaming::engine::unload();
             }
         }
+        ModelKind::Translation => {
+            // Live (a recording in another language) and after meetings.
+            if crate::audio::live_streaming::engine::is_loaded() {
+                if crate::audio::recording_commands::is_recording().await {
+                    return Err("The translation model may be in use by the current recording. Try again when it stops.".to_string());
+                }
+                crate::audio::live_streaming::engine::unload();
+            }
+            let busy = crate::audio::transcription_queue::get_queue()
+                .has_active_task()
+                .await
+                || !super::batch::try_unload().await;
+            if busy {
+                return Err(format!(
+                    "{} is in use by a transcription. Try again when it finishes.",
+                    models::bundle(kind).display_name
+                ));
+            }
+        }
         ModelKind::FinalAsr
         | ModelKind::Vad
         | ModelKind::Diarization
@@ -160,6 +181,14 @@ mod tests {
                 downloaded: true,
                 downloading: false,
             }],
+            translation: ModelStatus {
+                id: "canary-1b-v2-coreml",
+                kind: ModelKind::Translation,
+                display_name: "Canary",
+                size_bytes: 1,
+                downloaded: false,
+                downloading: false,
+            },
             live_ready: false,
             batch_ready: true,
             diarization_ready: false,
@@ -177,6 +206,14 @@ mod tests {
                     "downloaded": true,
                     "downloading": false,
                 }],
+                "translation": {
+                    "id": "canary-1b-v2-coreml",
+                    "kind": "translation",
+                    "displayName": "Canary",
+                    "sizeBytes": 1,
+                    "downloaded": false,
+                    "downloading": false,
+                },
                 "liveReady": false,
                 "batchReady": true,
                 "diarizationReady": false,

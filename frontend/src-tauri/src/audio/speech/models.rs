@@ -11,12 +11,15 @@
 //!   silero-vad-coreml/...                                 (speech detection)
 //!   speaker-diarization-coreml/...                        (speaker labels)
 //!   parakeet-ctc-110m-coreml/...         (optional: names in the transcript)
+//!   canary-1b-v2-coreml/...              (optional: other languages)
 //! ```
 //!
-//! The last one is optional and outside [`ModelKind::ALL`]: it is not part of
-//! onboarding, the background download, [`batch_ready`] or the settings list.
-//! It downloads on its own (see [`spawn_vocabulary_download`]) the first time
-//! a meeting's transcript has names or terms to boost.
+//! The last two are optional and outside [`ModelKind::ALL`]: they are not
+//! part of onboarding, the background download or [`batch_ready`]. The
+//! vocabulary model downloads on its own (see [`spawn_vocabulary_download`])
+//! the first time a meeting's transcript has names or terms to boost. The
+//! translation model (Canary) is in the settings list and downloads when the
+//! user asks for it, for meetings in other languages than English.
 //!
 //! Each folder is named after the last path component of its repo and holds
 //! the files the helper needs at their repo-relative paths. Which files those
@@ -42,7 +45,7 @@ use tauri_plugin_store::StoreExt;
 use tokio::io::AsyncWriteExt;
 
 use super::helper::{self, Compute, Role};
-use crate::audio::transcription_settings::{load_settings, LiveEngineChoice};
+use crate::audio::transcription_settings::{load_languages, load_settings, LiveEngineChoice};
 use crate::download_eta::DownloadEta;
 
 /// Event carrying download progress to the frontend.
@@ -83,6 +86,9 @@ pub enum ModelKind {
     /// Optional: the CTC encoder that boosts a meeting's names and terms in
     /// the final transcript. Not in [`ModelKind::ALL`].
     VocabularyCtc,
+    /// Optional: Canary-1B v2, for meetings in other languages (live and
+    /// after the meeting). Not in [`ModelKind::ALL`]: downloaded on request.
+    Translation,
 }
 
 impl ModelKind {
@@ -197,6 +203,27 @@ const DIARIZATION: Bundle = Bundle {
     fluidaudio_pinned: true,
 };
 
+const TRANSLATION: Bundle = Bundle {
+    id: "canary-1b-v2-coreml",
+    kind: ModelKind::Translation,
+    // FluidAudio's `Repo.canary1bV2` (int4 variant). FluidAudio itself
+    // follows `main`; this is main's commit when it was pinned.
+    repo: "FluidInference/canary-1b-v2-coreml",
+    revision: "224631d3724c8f34c2d4d99b92e7e26cd6d2f93b",
+    dir_name: "canary-1b-v2-coreml",
+    display_name: "Canary 1B v2 (25 languages, translation)",
+    approx_bytes: 569_316_779,
+    // `ModelNames.Canary.requiredModels(precision: .int4)`; `vocab.json` is a
+    // root file. The repo's `projection_weights.npz` is not loaded.
+    include: &[
+        "Preprocessor.mlmodelc/",
+        "EncoderInt4.mlmodelc/",
+        "DecoderInt4.mlmodelc/",
+        "Projection.mlmodelc/",
+    ],
+    fluidaudio_pinned: false,
+};
+
 const VOCABULARY_CTC: Bundle = Bundle {
     id: "parakeet-ctc-110m-coreml",
     kind: ModelKind::VocabularyCtc,
@@ -233,8 +260,18 @@ pub fn bundle(kind: ModelKind) -> &'static Bundle {
         ModelKind::Vad => &VAD,
         ModelKind::Diarization => &DIARIZATION,
         ModelKind::VocabularyCtc => &VOCABULARY_CTC,
+        ModelKind::Translation => &TRANSLATION,
     }
 }
+
+/// Every kind [`download`] takes, in download order.
+const DOWNLOAD_ORDER: [ModelKind; 5] = [
+    ModelKind::FinalAsr,
+    ModelKind::Vad,
+    ModelKind::Diarization,
+    ModelKind::LiveAsr,
+    ModelKind::Translation,
+];
 
 impl Bundle {
     pub fn tree_url(&self) -> String {
@@ -286,10 +323,25 @@ pub fn is_downloaded<R: Runtime>(app: &AppHandle<R>, kind: ModelKind) -> bool {
         .unwrap_or(false)
 }
 
-/// Whether live text can run: the live model is on disk and the helper exists
-/// (never below macOS 15, see [`helper::os_supported`]).
+/// Whether live text can run for the meeting languages in the settings: the
+/// live model (English) or the translation model and the voice detector
+/// (other languages) is on disk, and the helper exists (never below macOS
+/// 15, see [`helper::os_supported`]).
 pub fn live_ready<R: Runtime>(app: &AppHandle<R>) -> bool {
-    is_downloaded(app, ModelKind::LiveAsr) && helper::resolve_helper().is_some()
+    let downloaded = if load_languages(app).is_english() {
+        is_downloaded(app, ModelKind::LiveAsr)
+    } else {
+        translation_downloaded(app)
+    };
+    downloaded && helper::resolve_helper().is_some()
+}
+
+/// Whether Canary can run, live and after meetings: its model and the voice
+/// detector that cuts speech into phrases for it are on disk.
+pub fn translation_downloaded<R: Runtime>(app: &AppHandle<R>) -> bool {
+    helper::os_supported()
+        && is_downloaded(app, ModelKind::Translation)
+        && is_downloaded(app, ModelKind::Vad)
 }
 
 /// Whether a meeting can be transcribed afterwards. Speaker labels are
@@ -839,7 +891,7 @@ async fn download_bundle<R: Runtime>(
 
 /// The kinds among `kinds` still to download, in download order.
 fn missing_in_order(kinds: &[ModelKind], downloaded: impl Fn(ModelKind) -> bool) -> Vec<ModelKind> {
-    ModelKind::ALL
+    DOWNLOAD_ORDER
         .into_iter()
         .filter(|kind| kinds.contains(kind) && !downloaded(*kind))
         .collect()
@@ -1504,6 +1556,37 @@ mod tests {
             "https://huggingface.co/FluidInference/nemotron-speech-streaming-en-0.6b-coreml/resolve/e673531caa6d25ab7baf5a8c14c9b99ba1551838/nemotron_coreml_560ms/encoder/encoder_int8.mlmodelc/weights/weight.bin"
         );
         assert_eq!(encode_path("a b/c#d"), "a%20b/c%23d");
+    }
+
+    #[test]
+    fn the_translation_model_is_pinned_listed_and_downloaded_only_on_request() {
+        let bundle = bundle(ModelKind::Translation);
+        assert_eq!(bundle.kind, ModelKind::Translation);
+        assert_eq!(bundle.id, bundle.dir_name);
+        assert_eq!(bundle.repo.rsplit('/').next(), Some(bundle.dir_name));
+        assert_eq!(bundle.revision.len(), 40);
+        // What the helper's `ModelLayout.canaryFiles` requires.
+        for path in [
+            "Preprocessor.mlmodelc/model.mil",
+            "EncoderInt4.mlmodelc/weights/weight.bin",
+            "DecoderInt4.mlmodelc/coremldata.bin",
+            "Projection.mlmodelc/weights/weight.bin",
+            "vocab.json",
+        ] {
+            assert!(bundle.wants(path), "{path}");
+        }
+        assert!(!bundle.wants("projection_weights.npz"));
+        assert!(!bundle.wants("Encoder.mlmodelc/weights/weight.bin"));
+        assert!(!ModelKind::ALL.contains(&ModelKind::Translation));
+        assert!(BUNDLES.iter().all(|b| b.kind != ModelKind::Translation));
+        assert_eq!(
+            missing_in_order(&[ModelKind::Translation, ModelKind::Vad], |_| false),
+            vec![ModelKind::Vad, ModelKind::Translation]
+        );
+        assert_eq!(
+            serde_json::to_value(ModelKind::Translation).unwrap(),
+            serde_json::json!("translation")
+        );
     }
 
     #[test]

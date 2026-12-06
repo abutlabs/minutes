@@ -31,6 +31,11 @@ pub struct TranscriptionModel {
     pub provider: String,
     /// e.g. "large-v3-turbo".
     pub model: String,
+    /// The meeting's spoken and transcript languages, when the transcript was
+    /// made by a version that records them. Retranscription uses them, so a
+    /// meeting is redone in its own languages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub languages: Option<crate::audio::transcription_settings::TranscriptLanguages>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,6 +228,7 @@ mod tests {
         TranscriptionModel {
             provider: "whisper".into(),
             model: "large-v3-turbo".into(),
+            languages: None,
         }
     }
 
