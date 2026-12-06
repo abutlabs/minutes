@@ -52,6 +52,8 @@ export interface VirtualizedTranscriptViewProps {
     highlightQuery?: string;
     /** Short tags on segments by id, e.g. Copilot's "Question for you". */
     segmentTags?: Map<string, string>;
+    /** Translations by segment id: shown as the line, with the original under it. */
+    translations?: Map<string, string>;
 }
 
 // Threshold for enabling virtualization (below this, use simple rendering)
@@ -267,6 +269,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
     highlight,
     isStreaming,
     tag,
+    translation,
 }: {
     id: string;
     timestamp: number;
@@ -283,6 +286,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
     highlight?: string;
     isStreaming: boolean;
     tag?: string;
+    translation?: string;
 }) {
     const displayText = cleanStopWords(text) || (text.trim() === '' ? '[Silence]' : text);
 
@@ -401,7 +405,14 @@ const TranscriptSegment = memo(function TranscriptSegment({
                             {tag}
                         </span>
                     )}
-                    <p className="text-base text-ink leading-relaxed">{renderText(displayText)}</p>
+                    {translation ? (
+                        <>
+                            <p className="text-base text-ink leading-relaxed">{renderText(translation)}</p>
+                            <p className="text-xs leading-5 text-ink-subtle">{renderText(displayText)}</p>
+                        </>
+                    ) : (
+                        <p className="text-base text-ink leading-relaxed">{renderText(displayText)}</p>
+                    )}
                 </div>
             </div>
         </div>
@@ -430,6 +441,7 @@ const VirtualizedTranscriptViewImpl: React.FC<VirtualizedTranscriptViewProps> = 
     activeMatchId,
     highlightQuery,
     segmentTags,
+    translations,
 }) => {
     // Create scroll ref first - shared between virtualizer and auto-scroll hook
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -710,6 +722,7 @@ const VirtualizedTranscriptViewImpl: React.FC<VirtualizedTranscriptViewProps> = 
                                         highlight={highlightQuery}
                                         isStreaming={isStreaming}
                                         tag={segmentTags?.get(segment.id)}
+                                        translation={translations?.get(segment.id)}
                                     />
                                 </div>
                             );
@@ -775,6 +788,7 @@ const VirtualizedTranscriptViewImpl: React.FC<VirtualizedTranscriptViewProps> = 
                                         highlight={highlightQuery}
                                         isStreaming={isStreaming}
                                         tag={segmentTags?.get(segment.id)}
+                                        translation={translations?.get(segment.id)}
                                     />
                                 </motion.div>
                             );

@@ -384,6 +384,9 @@ pub fn emit_complete<R: Runtime>(app: &AppHandle<R>, event: FinalPassComplete) {
     if let Err(error) = app.emit(COMPLETE_EVENT, &event) {
         warn!("Failed to emit {COMPLETE_EVENT}: {error}");
     }
+    // A meeting translated live by Claude Code gets its whole transcript
+    // translated again, with the full meeting as context.
+    crate::live_translation::after_final_pass(app, &event.meeting_id);
 }
 
 /// The final pass failed or was cancelled. The live transcript was never

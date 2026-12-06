@@ -174,7 +174,7 @@ fn clock(ms: i64) -> String {
 }
 
 /// English names of the languages Canary speaks.
-fn language_name(code: &str) -> &str {
+pub fn language_name(code: &str) -> &str {
     match code {
         "bg" => "Bulgarian",
         "cs" => "Czech",
@@ -205,10 +205,16 @@ fn language_name(code: &str) -> &str {
     }
 }
 
-fn system_prompt(languages: &TranscriptLanguages) -> String {
+/// `languages`: what is spoken and the language the user reads (the
+/// summary's); `transcript`: the language of the transcript text.
+fn system_prompt(languages: &TranscriptLanguages, transcript: &str) -> String {
     let spoken = language_name(&languages.spoken);
     let written = language_name(&languages.transcript);
-    let source = if languages.spoken == languages.transcript {
+    let source = if transcript == languages.spoken && languages.spoken != languages.transcript {
+        format!(
+            "The people around them speak {spoken}, which the user does not follow well. The transcript below is a live machine transcript in {spoken}."
+        )
+    } else if languages.spoken == languages.transcript {
         format!(
             "The people around them speak {spoken}. They follow along with a live machine transcript."
         )
@@ -376,6 +382,7 @@ pub fn start_session<R: Runtime>(app: &AppHandle<R>, session_id: String) {
         return;
     }
     let languages = load_languages(app);
+    let transcript_language = crate::live_translation::recognition_languages(app).transcript;
     let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
     let listener: EventId = app.listen("transcript-update", move |event: tauri::Event| {
         if let Some(line) = line_from_event(event.payload()) {
@@ -395,7 +402,16 @@ pub fn start_session<R: Runtime>(app: &AppHandle<R>, session_id: String) {
             settings.interval_seconds,
             languages.label()
         );
-        run(&app, &session_id, settings, languages, receiver, finish).await;
+        run(
+            &app,
+            &session_id,
+            settings,
+            languages,
+            transcript_language,
+            receiver,
+            finish,
+        )
+        .await;
         app.unlisten(listener);
         let mut active = SESSION.lock().unwrap_or_else(|e| e.into_inner());
         if active.as_ref().is_some_and(|s| s.session_id == session_id) {
@@ -409,10 +425,11 @@ async fn run<R: Runtime>(
     session_id: &str,
     settings: Settings,
     languages: TranscriptLanguages,
+    transcript_language: String,
     mut receiver: tokio::sync::mpsc::UnboundedReceiver<Line>,
     finish: CancellationToken,
 ) {
-    let system = system_prompt(&languages);
+    let system = system_prompt(&languages, &transcript_language);
     let interval = Duration::from_secs(settings.interval_seconds);
     let mut lines: Vec<Line> = Vec::new();
     let mut total_words = 0;
@@ -698,11 +715,15 @@ mod tests {
 
     #[test]
     fn the_system_prompt_names_the_languages() {
-        let translated = system_prompt(&TranscriptLanguages::new("nl", "en").unwrap());
+        let nl_en = TranscriptLanguages::new("nl", "en").unwrap();
+        let translated = system_prompt(&nl_en, "en");
         assert!(translated.contains("speak Dutch"));
         assert!(translated.contains("translation into English"));
         assert!(translated.contains("in English Markdown"));
-        let same = system_prompt(&TranscriptLanguages::english());
+        let dutch_text = system_prompt(&nl_en, "nl");
+        assert!(dutch_text.contains("live machine transcript in Dutch"));
+        assert!(dutch_text.contains("in English Markdown"));
+        let same = system_prompt(&TranscriptLanguages::english(), "en");
         assert!(same.contains("speak English. They follow along with a live machine transcript."));
     }
 

@@ -19,7 +19,7 @@ const PROVIDERS = [
 
 const MODEL_HINTS: Record<string, string> = {
   'builtin-ai': 'qwen3.5:4b',
-  claude: 'claude-haiku-4-5-20251001',
+  claude: 'claude-haiku-5-5',
   groq: 'llama-3.3-70b-versatile',
   openai: 'gpt-4o-mini',
   ollama: 'qwen3:4b',

@@ -130,7 +130,7 @@ async fn load_plan<R: Runtime>(
 /// Decide (and, when live text is on, load) the live path for a recording
 /// about to start. Sets the pipeline's streaming mode to match. Never fails.
 pub async fn prepare_for_recording<R: Runtime>(app: &AppHandle<R>) {
-    let languages = crate::audio::transcription_settings::load_languages(app);
+    let languages = crate::live_translation::recognition_languages(app);
     let plan = LivePlan::initial(
         crate::audio::speech::models::live_ready(app),
         languages.is_english(),

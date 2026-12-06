@@ -21,6 +21,12 @@ import {
   type LivePartials,
   type TranscriptPartialEvent,
 } from '@/lib/liveTranscriptionModels';
+import {
+  LIVE_TRANSLATION_EVENT,
+  liveTranslationsBySegment,
+  translationsApi,
+  type LiveTranslation,
+} from '@/lib/translations';
 
 function sourceLabel(source: string): string {
   return source === 'system' ? 'Others' : 'You';
@@ -52,6 +58,29 @@ function useLivePartials(active: boolean): LivePartials {
     };
   }, [active, source]);
   return partials;
+}
+
+/** Claude Code's translations of the live lines, as they arrive. */
+function useLiveTranslations(): LiveTranslation[] {
+  const source = useLiveSource();
+  const [translations, setTranslations] = useState<LiveTranslation[]>([]);
+  useEffect(() => {
+    let disposed = false;
+    translationsApi
+      .getLive()
+      .then((latest) => {
+        if (!disposed && latest.length > 0) setTranslations((current) => (current.length > 0 ? current : latest));
+      })
+      .catch(() => {});
+    const unlisten = source.listen<LiveTranslation>(LIVE_TRANSLATION_EVENT, (event) => {
+      if (!disposed) setTranslations((current) => [...current, event.payload]);
+    });
+    return () => {
+      disposed = true;
+      void unlisten.then((fn) => fn());
+    };
+  }, [source]);
+  return translations;
 }
 
 /**
@@ -110,6 +139,12 @@ export function LiveTranscriptPanel() {
     [transcripts]
   );
 
+  const liveTranslations = useLiveTranslations();
+  const translations = useMemo(
+    () => liveTranslationsBySegment(liveTranslations, transcripts),
+    [liveTranslations, transcripts],
+  );
+
   // Lines Copilot answered with a suggestion card get a "Question for you" tag.
   const copilot = useCopilot();
   // A key, so streamed tokens (new snapshots) don't re-render the transcript.
@@ -125,7 +160,7 @@ export function LiveTranscriptPanel() {
   }, [startsKey, transcripts]);
 
   return (
-    <div className="flex h-full min-w-0 flex-col bg-[var(--surface-0)] text-ink">
+    <div className="flex h-full min-w-0 flex-col bg-[var(--surface-0)] pb-28 text-ink">
       <div className="mx-auto w-full max-w-[900px] px-8 pb-2 pt-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-recording">
@@ -170,6 +205,7 @@ export function LiveTranscriptPanel() {
             isStopping={isStopping}
             enableStreaming={isRecording}
             segmentTags={segmentTags}
+            translations={translations}
           />
         </div>
         {partialLines}

@@ -9,7 +9,7 @@ import { Label } from './ui/label';
 import { TranscriptModelCard } from './TranscriptModelCard';
 import { TranscriptionUnsupportedNotice } from './TranscriptionUnsupportedNotice';
 import { FinalPassTimingSettings, LiveEngineSettings } from './LiveTranscriptionModelSettings';
-import { MeetingLanguageSettings } from './MeetingLanguageSettings';
+import { MeetingLanguageSettings, TranslationEngineSetting } from './MeetingLanguageSettings';
 import { BYTES_PER_MIB, formatBytes } from '@/lib/download-display';
 import { cn } from '@/lib/utils';
 import { panel } from '@/lib/theme-classes';
@@ -233,9 +233,10 @@ export function TranscriptSettings() {
         <>
           <Section
             title="Languages"
-            description="English meetings use the models below. Other languages, and translation, use Canary, live and after the meeting. Changes apply from the next recording."
+            description="English meetings use the models below. Other languages use Canary, live and after the meeting; Claude Code or Canary translates. Changes apply from the next recording."
           >
             <MeetingLanguageSettings onChange={setLanguages} />
+            <TranslationEngineSetting languages={languages} />
             {(!isEnglishOnly(languages) || speechModel(status, 'translation')?.downloaded) && card('translation')}
             {!isEnglishOnly(languages)
               && speechModel(status, 'translation')

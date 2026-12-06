@@ -11,7 +11,7 @@ use super::common::{
 use super::constants::AUDIO_EXTENSIONS;
 use crate::audio::decoder::decode_audio_file;
 use crate::audio::speech::batch::{self as speech_batch, SpeechSegment};
-use crate::audio::transcription_settings::{load_languages, TranscriptLanguages};
+use crate::audio::transcription_settings::TranscriptLanguages;
 use crate::state::AppState;
 use anyhow::{anyhow, Result};
 use log::{debug, info, warn};
@@ -84,7 +84,7 @@ const CANARY_MODEL: &str = "canary-1b-v2-coreml";
 pub fn meeting_languages<R: Runtime>(app: &AppHandle<R>, folder: &Path) -> TranscriptLanguages {
     super::model_provenance::read_transcription_model(folder)
         .and_then(|model| model.languages)
-        .unwrap_or_else(|| load_languages(app))
+        .unwrap_or_else(|| crate::live_translation::recognition_languages(app))
 }
 
 /// The longest segment sent in one request. Canary's window is 15 s and

@@ -39,17 +39,17 @@ const CACHE_TTL_SECS: u64 = 300;
 
 /// Fallback models when the API fetch fails, in the order the picker offers
 /// them. The first entry is what a new user gets: summarising a whole meeting
-/// transcript is a long-context job where quality shows, so Sonnet 5 leads and
-/// Haiku 4.5 stays on as the fast, cheap option.
+/// transcript is a long-context job where quality shows, so Sonnet 5.5 leads and
+/// Haiku 5.5 stays on as the fast, cheap option.
 ///
 /// `frontend/src/components/settings/ModelConfigForm.tsx` and
 /// `frontend/src/contexts/ConfigContext.tsx` hold the same list for the case
 /// where this command cannot be reached; keep all three in step.
 const FALLBACK_MODELS: &[(&str, &str)] = &[
-    ("claude-sonnet-5", "Claude Sonnet 5"),
-    ("claude-opus-5", "Claude Opus 5"),
-    ("claude-fable-5-1", "Claude Fable 5.1"),
-    ("claude-haiku-4-5-20251001", "Claude Haiku 4.5"),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+    ("claude-opus-5-5", "Claude Opus 5.5"),
+    ("claude-fable-5-2", "Claude Fable 5.2"),
+    ("claude-haiku-5-5", "Claude Haiku 5.5"),
 ];
 
 /// Get fallback models as AnthropicModel vec

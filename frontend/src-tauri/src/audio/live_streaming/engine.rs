@@ -142,7 +142,7 @@ pub fn create(models_dir: &Path) -> Result<StreamingEngine> {
 /// first decode waits for it): call it from `spawn_blocking` or before
 /// capture starts.
 pub fn get_or_load<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<StreamingEngine>> {
-    let languages = load_languages(app);
+    let languages = crate::live_translation::recognition_languages(app);
     let compute = if languages.is_english() {
         compute_for(load_settings(app).live_engine)
     } else {

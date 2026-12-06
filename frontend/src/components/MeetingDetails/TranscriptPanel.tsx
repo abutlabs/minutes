@@ -1,5 +1,6 @@
 "use client";
 
+import { MEETING_TRANSLATION_EVENT, translationsApi, translationsBySegment, type MeetingTranslations } from '@/lib/translations';
 import { Transcript, TranscriptSegmentData } from '@/types';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { TranscriptButtonGroup } from './TranscriptButtonGroup';
@@ -99,6 +100,32 @@ interface TranscriptPanelProps {
   meetingId?: string;
   meetingFolderPath?: string | null;
   onRefetchTranscripts?: () => Promise<void>;
+}
+
+/** A meeting's saved translations, reloaded when Claude Code translates it again. */
+function useMeetingTranslations(meetingId?: string): MeetingTranslations | null {
+  const [translations, setTranslations] = useState<MeetingTranslations | null>(null);
+  useEffect(() => {
+    setTranslations(null);
+    if (!meetingId) return undefined;
+    let disposed = false;
+    const load = () =>
+      translationsApi
+        .getForMeeting(meetingId)
+        .then((loaded) => {
+          if (!disposed) setTranslations(loaded);
+        })
+        .catch((error) => console.warn('Could not load the translations:', error));
+    void load();
+    const unlisten = listen<{ meeting_id: string }>(MEETING_TRANSLATION_EVENT, (event) => {
+      if (event.payload.meeting_id === meetingId) void load();
+    });
+    return () => {
+      disposed = true;
+      void unlisten.then((stop) => stop());
+    };
+  }, [meetingId]);
+  return translations;
 }
 
 export function TranscriptPanel({
@@ -276,6 +303,7 @@ export function TranscriptPanel({
   }, [onRefetchTranscripts, refreshSpeakers]);
 
   // Convert transcripts to segments, then apply any in-place speaker edits.
+  const meetingTranslations = useMeetingTranslations(meetingId);
   const convertedSegments = useMemo(() => {
     const base = (usePagination && segments)
       ? segments
@@ -298,6 +326,10 @@ export function TranscriptPanel({
       return { ...segment, speakerId, speaker: displayName };
     });
   }, [transcripts, usePagination, segments, speakerNames, segmentSpeakerIds]);
+  const segmentTranslations = useMemo(
+    () => translationsBySegment(meetingTranslations, convertedSegments),
+    [meetingTranslations, convertedSegments],
+  );
 
   const playbackTime = scrubTime ?? player.currentTime;
 
@@ -616,6 +648,7 @@ export function TranscriptPanel({
               <AttendeeNamesContext.Provider value={attendeeNames}>
               <VirtualizedTranscriptView
                 segments={convertedSegments}
+                translations={segmentTranslations}
                 matchIds={matchIds}
                 activeMatchId={activeMatchId}
                 highlightQuery={normalizedQuery}

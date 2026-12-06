@@ -52,6 +52,7 @@ pub mod download_eta;
 pub mod groq;
 pub mod live_notes;
 pub mod live_summary;
+pub mod live_translation;
 pub mod living_summary;
 pub mod meeting_activity;
 pub mod meeting_assistant;
@@ -824,6 +825,11 @@ pub fn run() {
             live_notes::save_meeting_live_notes,
             live_summary::get_live_timeline,
             living_summary::get_living_summary_settings,
+            live_translation::get_live_translations,
+            live_translation::get_meeting_translations,
+            live_translation::translate_meeting_transcript,
+            live_translation::get_translation_engine,
+            live_translation::set_translation_engine,
             living_summary::set_living_summary_settings,
             living_summary::test_claude_code,
             living_summary::get_live_living_summary,

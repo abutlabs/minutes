@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Label } from '@/components/ui/label';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { translationsApi, type TranslationEngine } from '@/lib/translations';
 import {
   Select,
   SelectContent,
@@ -222,6 +224,72 @@ export function MeetingLanguageQuickPicker({ disabled = false }: { disabled?: bo
           ))}
         </SelectContent>
       </Select>
+    </div>
+  );
+}
+
+const TRANSLATORS: { value: TranslationEngine; label: string }[] = [
+  { value: 'claude-code', label: 'Claude Code (better)' },
+  { value: 'canary', label: 'Canary (on this Mac)' },
+];
+
+/**
+ * Who translates when the transcript language differs from the meeting's: Canary straight from
+ * speech, on this Mac, or Claude Code from Canary's transcript in the language spoken, which is
+ * far more accurate but sends the transcript text to Anthropic.
+ */
+export function TranslationEngineSetting({ languages }: { languages: TranscriptLanguages | null }) {
+  const [engine, setEngine] = useState<TranslationEngine | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let disposed = false;
+    translationsApi
+      .getEngine()
+      .then((loaded) => {
+        if (!disposed) setEngine(loaded);
+      })
+      .catch((error) => console.warn('Could not load the translation engine:', error));
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
+  if (!languages || languages.spoken === languages.transcript || !engine) return null;
+
+  const choose = async (next: TranslationEngine) => {
+    const previous = engine;
+    setEngine(next);
+    setSaving(true);
+    try {
+      setEngine(await translationsApi.setEngine(next));
+    } catch (error) {
+      setEngine(previous);
+      toast.error('Could not change the translator', {
+        description: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mx-1 space-y-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-sm font-medium text-ink">Translate with</span>
+        <SegmentedControl
+          aria-label="Translate with"
+          value={engine}
+          onValueChange={(value) => void choose(value)}
+          options={TRANSLATORS}
+          disabled={saving}
+        />
+      </div>
+      <p className="text-xs text-ink-muted">
+        {engine === 'claude-code'
+          ? `Canary writes down the ${languageName(languages.spoken)} as it is spoken, and Claude translates each line a few seconds later, then the whole meeting again once it ends. The transcript text goes to Anthropic, through your Claude Code sign-in. Without Claude Code installed, Canary translates.`
+          : `Canary translates straight from speech, on this Mac. Quicker and private, but much less accurate.`}
+      </p>
     </div>
   );
 }
