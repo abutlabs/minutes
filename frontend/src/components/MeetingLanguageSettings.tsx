@@ -13,6 +13,7 @@ import {
 import {
   MEETING_LANGUAGES,
   languageName,
+  speechModelsApi,
   transcriptLanguageOptions,
   transcriptLanguagesApi,
   withSpokenLanguage,
@@ -114,6 +115,113 @@ export function MeetingLanguageSettings({ onChange }: { onChange?: (languages: T
           </Select>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** "Dutch → English", or "Dutch" when transcribed as spoken. */
+export function languagePairLabel(languages: TranscriptLanguages): string {
+  return languages.spoken === languages.transcript
+    ? languageName(languages.spoken)
+    : `${languageName(languages.spoken)} → ${languageName(languages.transcript)}`;
+}
+
+/** The choices of the quick picker: English, then for each other language its
+ * translation into English and its own transcript. */
+export function quickLanguageChoices(current: TranscriptLanguages | null): TranscriptLanguages[] {
+  const choices: TranscriptLanguages[] = [{ spoken: 'en', transcript: 'en' }];
+  for (const { code } of MEETING_LANGUAGES) {
+    if (code === 'en') continue;
+    choices.push({ spoken: code, transcript: 'en' }, { spoken: code, transcript: code });
+  }
+  if (current && !choices.some((choice) => pairKey(choice) === pairKey(current))) choices.push(current);
+  return choices;
+}
+
+function pairKey(languages: TranscriptLanguages): string {
+  return `${languages.spoken}>${languages.transcript}`;
+}
+
+/**
+ * The meeting languages next to "New meeting": one select of language pairs.
+ * Choosing another language starts the translation model's download when it
+ * is missing.
+ */
+export function MeetingLanguageQuickPicker({ disabled = false }: { disabled?: boolean }) {
+  const [languages, setLanguages] = useState<TranscriptLanguages | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let disposed = false;
+    const load = () =>
+      transcriptLanguagesApi
+        .get()
+        .then((loaded) => {
+          if (!disposed) setLanguages(loaded);
+        })
+        .catch((error) => console.error('Failed to load the meeting languages:', error));
+    void load();
+    // Settings may change them too.
+    window.addEventListener('focus', load);
+    return () => {
+      disposed = true;
+      window.removeEventListener('focus', load);
+    };
+  }, []);
+
+  const choose = useCallback(async (key: string) => {
+    const [spoken, transcript] = key.split('>');
+    const previous = languages;
+    setLanguages({ spoken, transcript });
+    setSaving(true);
+    try {
+      const saved = await transcriptLanguagesApi.set({ spoken, transcript });
+      setLanguages(saved);
+      if (!(saved.spoken === 'en' && saved.transcript === 'en')) {
+        const status = await speechModelsApi.status();
+        if (status.translation && !status.translation.downloaded && !status.translation.downloading) {
+          toast.info('Downloading the translation model', {
+            description: 'Meetings in this language get live text once it finishes.',
+          });
+          speechModelsApi.download(['translation']).catch((error) => {
+            toast.error('Could not download the translation model', {
+              description: error instanceof Error ? error.message : String(error),
+            });
+          });
+        }
+      }
+    } catch (error) {
+      setLanguages(previous);
+      toast.error('Could not change the meeting language', {
+        description: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setSaving(false);
+    }
+  }, [languages]);
+
+  return (
+    <div className="mt-2">
+      <Select
+        value={languages ? pairKey(languages) : undefined}
+        disabled={!languages || saving || disabled}
+        onValueChange={(value) => void choose(value)}
+      >
+        <SelectTrigger
+          aria-label="Meeting language"
+          title="What people speak → the transcript's language"
+          className="h-8 text-xs focus:ring-2 focus:ring-focus"
+        >
+          <SelectValue placeholder="Language" />
+        </SelectTrigger>
+        <SelectContent>
+          {quickLanguageChoices(languages).map((choice) => (
+            <SelectItem key={pairKey(choice)} value={pairKey(choice)}>
+              {languagePairLabel(choice)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   );
 }

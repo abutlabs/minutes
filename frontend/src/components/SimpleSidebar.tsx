@@ -21,6 +21,7 @@ import { handleShellActionError, useShell } from '@/contexts/ShellContext';
 import { SendFeedbackDialog } from '@/components/SendFeedbackDialog';
 import { useMeetingActivity } from '@/contexts/MeetingActivityContext';
 import { StatusFeedback } from '@/components/ui/status-feedback';
+import { MeetingLanguageQuickPicker } from '@/components/MeetingLanguageSettings';
 
 /** How many meetings the rail lists; the library at / holds the rest. */
 export const SIDEBAR_RECENT_LIMIT = 5;
@@ -230,6 +231,7 @@ export default function SimpleSidebar() {
           {!collapsed && <span>{recordingActionLabel}</span>}
         </button>
       )}
+      {!collapsed && <MeetingLanguageQuickPicker disabled={recordingActionLabel !== 'New meeting'} />}
 
       {/* Primary nav */}
       <nav className="mt-4 space-y-1">
