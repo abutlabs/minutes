@@ -591,4 +591,14 @@ final class CanaryTests: XCTestCase {
         let long = [Float](repeating: s, count: PhraseCutter.maxChunks + 10)
         XCTAssertLessThanOrEqual(PhraseCutter.nextCut(long, finished: true)!, PhraseCutter.maxChunks)
     }
+
+    func testRepetitionLoopsAreCutToThreeCopies() {
+        XCTAssertEqual(RepetitionGuard.collapse("Hello! Hello! Hello! Hello! Hello! Hello!"), "Hello! Hello! Hello!")
+        let loop = "Go, " + String(repeating: "go, ", count: 80) + "go,"
+        XCTAssertEqual(RepetitionGuard.collapse("She said: " + loop + " and left."), "She said: Go, go, go, and left.")
+        XCTAssertEqual(RepetitionGuard.collapse("thank you thank you thank you thank you so much"), "thank you thank you thank you so much")
+        // Ordinary text and short repeats stand.
+        XCTAssertEqual(RepetitionGuard.collapse("Yes, yes, yes."), "Yes, yes, yes.")
+        XCTAssertEqual(RepetitionGuard.collapse("It is what it is."), "It is what it is.")
+    }
 }

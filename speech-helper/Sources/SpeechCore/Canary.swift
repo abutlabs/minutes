@@ -140,7 +140,48 @@ public final class CanaryEngine: @unchecked Sendable {
         } else {
             text = try await manager.transcribe(audio: samples)
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return RepetitionGuard.collapse(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+/// Canary's decoder can fall into a loop on noise, music or a word said
+/// over and over ("go, go, go, ..." until it runs out of steps). A run of
+/// the same one to four words repeated more than `maxRepeats` times keeps
+/// only its first `maxRepeats` copies.
+public enum RepetitionGuard {
+    public static let maxRepeats = 3
+
+    public static func collapse(_ text: String) -> String {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let keys = words.map { word in
+            word.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        var kept: [String] = []
+        var index = 0
+        while index < words.count {
+            var skipped = false
+            for size in 1...4 where index + size * (maxRepeats + 1) <= words.count {
+                let unit = keys[index..<(index + size)]
+                if unit.allSatisfy(\.isEmpty) { continue }
+                var copies = 1
+                while index + (copies + 1) * size <= words.count,
+                      keys[(index + copies * size)..<(index + (copies + 1) * size)].elementsEqual(unit)
+                {
+                    copies += 1
+                }
+                if copies > maxRepeats {
+                    kept.append(contentsOf: words[index..<(index + maxRepeats * size)])
+                    index += copies * size
+                    skipped = true
+                    break
+                }
+            }
+            if !skipped {
+                kept.append(words[index])
+                index += 1
+            }
+        }
+        return kept.joined(separator: " ")
     }
 }
 
@@ -254,7 +295,7 @@ public final class CanarySession: LiveSession {
             if let first = block.firstIndex(where: { $0 >= PhraseCutter.speech }),
                let last = block.lastIndex(where: { $0 >= PhraseCutter.speech })
             {
-                let text = try await manager.transcribe(audio: Array(pending[..<end]))
+                let text = RepetitionGuard.collapse(try await manager.transcribe(audio: Array(pending[..<end])))
                 let from = Double(pendingStart + first * chunk) / Self.rate
                 let to = Double(pendingStart + min((last + 1) * chunk, end)) / Self.rate
                 append(text, from: from, to: to)
