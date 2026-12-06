@@ -2,6 +2,7 @@
 
 import { ModelConfigForm } from '@/components/settings/ModelConfigForm';
 import { LiveSummarySettings } from '@/components/LiveSummarySettings';
+import { LivingSummarySettings } from '@/components/LivingSummarySettings';
 import { LiveNotesModelSettings } from '@/components/LiveNotesModelSettings';
 import { CopilotSettings } from '@/components/CopilotSettings';
 import { Switch } from '@/components/ui/switch';
@@ -16,6 +17,8 @@ export function SummaryModelSettings({ refetchTrigger: _refetchTrigger }: Summar
 
   return (
     <div className="flex flex-col gap-4">
+      <LivingSummarySettings />
+
       <div className="rounded-lg border border-hairline bg-surface-raised p-6 shadow-sm">
         <div className="flex items-center justify-between gap-4">
           <div>

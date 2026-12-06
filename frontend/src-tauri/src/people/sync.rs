@@ -46,7 +46,8 @@ const WORKER_TICK: StdDuration = StdDuration::from_secs(60 * 60);
 static INTEGRATIONS_ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// The error the network commands return while the flag is off.
-pub const TURNED_OFF: &str = "Linear and Notion sync is turned off. Turn it on in Settings → Labs & Developer.";
+pub const TURNED_OFF: &str =
+    "Linear and Notion sync is turned off. Turn it on in Settings → Labs & Developer.";
 
 pub fn integrations_enabled() -> bool {
     INTEGRATIONS_ENABLED.load(Ordering::SeqCst)

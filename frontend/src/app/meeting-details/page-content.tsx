@@ -1,4 +1,5 @@
 "use client";
+import { LiveLivingSummary, MeetingLivingSummary } from '@/components/LivingSummaryCard';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { MeetingSummary, SummaryProcessResponse } from '@/types';
@@ -464,6 +465,7 @@ export default function PageContent({
           title={meetingData.meetingTitle}
           createdAt={meeting.created_at}
           notes={<LiveNotes />}
+          livingSummary={<LiveLivingSummary />}
           notesNotice={<LiveNotesNotice />}
           statusBanner={isFinishingThisMeeting ? (
             <span className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium ${badge.info}`} role="status">
@@ -501,6 +503,7 @@ export default function PageContent({
           title={meetingData.meetingTitle}
           createdAt={meeting.created_at}
           showAssistant={showAssistant}
+          livingSummary={<MeetingLivingSummary meetingId={meeting.id} />}
           peopleCount={peopleCount}
           attendees={<MeetingAttendees meetingId={meeting.id} />}
           statusBanner={statusBanner}

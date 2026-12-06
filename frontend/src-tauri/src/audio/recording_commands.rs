@@ -260,6 +260,7 @@ fn finalize_recording_start<R: Runtime>(app: &AppHandle<R>, session_id: String) 
     // Infallible and non-blocking: the live summary and Copilot never affect
     // recording.
     crate::copilot::start_session(app, session_id.clone());
+    crate::living_summary::start_session(app, session_id.clone());
     crate::live_summary::start_session(app, session_id);
 }
 
@@ -1346,6 +1347,7 @@ async fn stop_recording_session<R: Runtime>(
     // The live summary has every final segment now: let it write its last
     // entry in the background (bounded), without delaying the save.
     crate::live_summary::finish_session(&session_id);
+    crate::living_summary::finish_session(&session_id);
     // No Copilot requests after the meeting ends; its moments are saved in
     // the background.
     crate::copilot::finish_session(&app, &session_id);

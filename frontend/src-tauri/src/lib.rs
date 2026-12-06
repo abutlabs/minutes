@@ -42,6 +42,7 @@ pub mod api;
 pub mod app_logging;
 pub mod audio;
 pub mod calendar;
+pub mod claude_code;
 pub mod clock;
 pub mod console_utils;
 pub mod copilot;
@@ -51,6 +52,7 @@ pub mod download_eta;
 pub mod groq;
 pub mod live_notes;
 pub mod live_summary;
+pub mod living_summary;
 pub mod meeting_activity;
 pub mod meeting_assistant;
 pub mod meeting_detection;
@@ -821,6 +823,11 @@ pub fn run() {
             live_notes::get_meeting_live_notes,
             live_notes::save_meeting_live_notes,
             live_summary::get_live_timeline,
+            living_summary::get_living_summary_settings,
+            living_summary::set_living_summary_settings,
+            living_summary::test_claude_code,
+            living_summary::get_live_living_summary,
+            living_summary::get_meeting_living_summary,
             live_summary::has_live_enhanced_notes,
             live_summary::list_meeting_timeline_entries,
             live_summary::get_live_summary_settings,

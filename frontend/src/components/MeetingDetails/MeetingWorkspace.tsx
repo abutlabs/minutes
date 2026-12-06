@@ -39,6 +39,7 @@ export function MeetingWorkspace({
   statusBanner,
   notes,
   notesNotice,
+  livingSummary,
   transcript,
   assistant,
   showAssistant,
@@ -59,6 +60,8 @@ export function MeetingWorkspace({
   statusBanner?: ReactNode;
   /** The notes document: the user's lines and the AI's. */
   notes: ReactNode;
+  /** Above the notes document: the living summary. */
+  livingSummary?: ReactNode;
   /** A short line beside the AI notes switch (why no AI notes are coming). */
   notesNotice?: ReactNode;
   transcript: ReactNode;
@@ -386,6 +389,8 @@ export function MeetingWorkspace({
               <div className="ml-auto flex shrink-0 items-center gap-1.5">{toolbarActions}</div>
             )}
           </div>
+
+          {livingSummary}
 
           {/* Document */}
           <div className="min-h-0 flex-1 overflow-hidden">{notes}</div>
