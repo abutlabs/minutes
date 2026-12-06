@@ -86,7 +86,7 @@ export function LivingSummarySettings() {
         <div>
           <h3 className="mb-2 text-lg font-semibold text-ink">Living summary with Claude Code</h3>
           <p id="living-summary-description" className="text-sm text-ink-muted">
-            While you record, Claude rewrites a short summary every minute or two: what is being discussed right
+            While you record, Claude rewrites a short summary as often as every 20 seconds: what is being discussed right
             now, the topics so far, decisions, and what was asked of you. It reads past translation mistakes,
             so it is the easiest way to follow a meeting in another language. It runs on your own Claude Code
             sign-in and subscription, with no API key.

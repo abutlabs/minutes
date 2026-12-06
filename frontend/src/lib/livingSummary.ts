@@ -28,6 +28,9 @@ export interface LivingSummarySnapshot {
 }
 
 export const LIVING_SUMMARY_INTERVALS = [
+  { seconds: 20, label: 'Every 20 seconds' },
+  { seconds: 30, label: 'Every 30 seconds' },
+  { seconds: 45, label: 'Every 45 seconds' },
   { seconds: 60, label: 'Every minute' },
   { seconds: 90, label: 'Every 1½ minutes' },
   { seconds: 120, label: 'Every 2 minutes' },

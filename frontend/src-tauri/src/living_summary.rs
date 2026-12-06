@@ -31,12 +31,12 @@ const MODEL_KEY: &str = "livingSummaryModel";
 const INTERVAL_KEY: &str = "livingSummaryIntervalSeconds";
 
 pub const DEFAULT_INTERVAL_SECONDS: u64 = 90;
-const MIN_INTERVAL_SECONDS: u64 = 30;
+const MIN_INTERVAL_SECONDS: u64 = 15;
 const MAX_INTERVAL_SECONDS: u64 = 600;
 /// Words of transcript before the first summary.
 const FIRST_WORDS: usize = 40;
 /// New words before a later update is worth a call.
-const UPDATE_WORDS: usize = 20;
+const UPDATE_WORDS: usize = 12;
 /// Transcript words sent at most; older text is carried by the previous
 /// summary.
 const MAX_PROMPT_WORDS: usize = 12_000;
